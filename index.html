@@ -21,7 +21,16 @@
     <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body data-state="title">
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="root"><a href="./tide-chime.html">Play Tide Chime</a></div>
+    <script type="module">
+      // GitHub Pages serves this branch without running Vite. Use the built game there.
+      const onPages = location.hostname === 'tanjbmath.github.io' &&
+        /^\/mathchime(?:\/|\/index\.html)?$/.test(location.pathname);
+      if (onPages || location.protocol === 'file:') {
+        location.replace('./tide-chime.html' + location.search + location.hash);
+      } else {
+        import('/src/main.tsx');
+      }
+    </script>
   </body>
 </html>
