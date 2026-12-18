@@ -1,0 +1,786 @@
+import {
+  BEATS_PER_PHRASE,
+  COUNTIN_BEATS,
+  STEPS_PER_BEAT,
+  STEPS_PER_PHRASE,
+  beatDurationSec,
+} from './rules';
+import { getTrack, midiToFreq } from './tracks';
+import type { TrackDefinition, TrackId, TrackStep } from './types';
+
+export interface ScheduledRoundTiming {
+  countInStartSec: number;
+  phraseStartSec: number;
+  beatDur: number;
+  startPhraseIndex: number;
+}
+
+const LOOKAHEAD_SEC = 0.12;
+const SCHEDULER_INTERVAL_MS = 25;
+
+/**
+ * Self-contained Web Audio synthesizer and lookahead scheduler.
+ * - Lazily initializes AudioContext strictly on user gesture (unlock).
+ * - Exposes a single monotonic clock (getNowSec) locked directly to
+ *   AudioContext.currentTime whenever running, with a seamless monotonic
+ *   fallback only if AudioContext is suspended/unavailable (e.g. ?autostart=1
+ *   before gesture or audio-less sandbox), so audio, visuals, and tap scoring
+ *   never diverge and never freeze.
+ */
+export class BeatHiveAudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private sfxGain: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private delayNode: DelayNode | null = null;
+  private delayFeedback: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+
+  private muted = false;
+  private track: TrackDefinition = getTrack('driftwood-lullaby');
+  private bpm = 70;
+
+  // Single monotonic clock: locked directly to AudioContext.currentTime once running,
+  // falling back seamlessly to performance.now() only while suspended/uncreated.
+  private initialized = false;
+  private lastNowSec = 0;
+  private wallOffset = 0;
+  private ctxOffset = 0;
+  private usingCtx = false;
+
+  // Scheduler state
+  private mode: 'stopped' | 'preview' | 'round' = 'stopped';
+  private timerId: number | null = null;
+  private nextStepIndex = 0;
+  private nextStepTimeSec = 0;
+  private previewStartSec = 0;
+  private roundPhraseOffset = 0;
+  private roundTotalSteps = Infinity;
+  private countInSteps = 0;
+  private activeCountInStep = 0;
+
+  private getWallSec(): number {
+    return (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+  }
+
+  public getNowSec(): number {
+    const ctx = this.ctx;
+    if (ctx && ctx.state === 'running' && ctx.currentTime > 0) {
+      if (!this.usingCtx) {
+        this.ctxOffset = this.lastNowSec - ctx.currentTime;
+        this.usingCtx = true;
+      }
+      const candidate = ctx.currentTime + this.ctxOffset;
+      if (candidate > this.lastNowSec) {
+        this.lastNowSec = candidate;
+      }
+      return this.lastNowSec;
+    }
+
+    const wallSec = this.getWallSec();
+    if (!this.initialized || this.usingCtx) {
+      this.initialized = true;
+      this.usingCtx = false;
+      this.wallOffset = this.lastNowSec - wallSec;
+    }
+    const wallNow = wallSec + this.wallOffset;
+    if (wallNow > this.lastNowSec) {
+      this.lastNowSec = wallNow;
+    }
+    return this.lastNowSec;
+  }
+
+  public isAudioReady(): boolean {
+    return this.ctx !== null && this.ctx.state === 'running';
+  }
+
+  public getClockSource(): 'webaudio' | 'fallback' {
+    return this.usingCtx ? 'webaudio' : 'fallback';
+  }
+
+  /**
+   * Call strictly inside a direct user gesture (Play, Preview, Resume, or cell tap).
+   */
+  public unlock(): boolean {
+    try {
+      if (typeof window === 'undefined') return false;
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) return false;
+
+      if (!this.ctx) {
+        this.ctx = new AudioCtor();
+        const compressor = this.ctx.createDynamicsCompressor();
+        compressor.threshold.value = -10;
+        compressor.knee.value = 18;
+        compressor.ratio.value = 4;
+        compressor.attack.value = 0.004;
+        compressor.release.value = 0.14;
+
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = this.muted ? 0 : 0.78;
+
+        this.sfxGain = this.ctx.createGain();
+        this.sfxGain.gain.value = 0.92;
+
+        this.sfxGain.connect(compressor);
+        compressor.connect(this.masterGain);
+        this.masterGain.connect(this.ctx.destination);
+
+        this.createNoiseBuffer();
+        this.rebuildMusicBus(compressor);
+        this.ctxOffset = this.getNowSec() - this.ctx.currentTime;
+        this.usingCtx = false;
+      }
+
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private compressorNode: DynamicsCompressorNode | null = null;
+
+  private rebuildMusicBus(existingCompressor?: DynamicsCompressorNode): void {
+    if (!this.ctx || !this.masterGain) return;
+    if (existingCompressor) {
+      this.compressorNode = existingCompressor;
+    }
+    if (!this.compressorNode) return;
+
+    // Fade out & disconnect any prior music bus so queued lookahead notes vanish immediately
+    if (this.musicBus) {
+      const oldBus = this.musicBus;
+      const now = this.ctx.currentTime;
+      try {
+        oldBus.gain.cancelScheduledValues(now);
+        oldBus.gain.setValueAtTime(oldBus.gain.value, now);
+        oldBus.gain.linearRampToValueAtTime(0.0001, now + 0.03);
+      } catch {
+        // ignore
+      }
+      window.setTimeout(() => {
+        try {
+          oldBus.disconnect();
+        } catch {
+          // ignore
+        }
+      }, 60);
+    }
+
+    const bus = this.ctx.createGain();
+    bus.gain.value = 0.72;
+    bus.connect(this.compressorNode);
+
+    // Subtle tempo-synced delay send for warmth
+    const delay = this.ctx.createDelay(1.2);
+    const fb = this.ctx.createGain();
+    const delayFilter = this.ctx.createBiquadFilter();
+    delayFilter.type = 'lowpass';
+    delayFilter.frequency.value = 1800;
+
+    const wet = this.ctx.createGain();
+    wet.gain.value = 0.18;
+
+    delay.delayTime.value = Math.max(
+      0.08,
+      Math.min(0.85, beatDurationSec(this.bpm) * this.track.voice.delayTimeBeats)
+    );
+    fb.gain.value = this.track.voice.delayFeedback;
+
+    delay.connect(delayFilter);
+    delayFilter.connect(fb);
+    fb.connect(delay);
+    delayFilter.connect(wet);
+    wet.connect(bus);
+
+    this.musicBus = bus;
+    this.delayNode = delay;
+    this.delayFeedback = fb;
+  }
+
+  private createNoiseBuffer(): void {
+    if (!this.ctx) return;
+    const len = this.ctx.sampleRate * 0.5;
+    const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buffer;
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.ctx && this.masterGain) {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.78, now, 0.015);
+    }
+  }
+
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  public setTrackAndBpm(trackId: TrackId, bpm: number): void {
+    this.track = getTrack(trackId);
+    this.bpm = bpm;
+    if (this.ctx && this.delayNode && this.delayFeedback) {
+      const now = this.ctx.currentTime;
+      this.delayNode.delayTime.setTargetAtTime(
+        Math.max(0.08, Math.min(0.85, beatDurationSec(bpm) * this.track.voice.delayTimeBeats)),
+        now,
+        0.04
+      );
+      this.delayFeedback.gain.setTargetAtTime(this.track.voice.delayFeedback, now, 0.04);
+    }
+  }
+
+  public getMode(): 'stopped' | 'preview' | 'round' {
+    return this.mode;
+  }
+
+  public getPreviewBeatPhase(): number {
+    if (this.mode !== 'preview') return 0;
+    const elapsed = Math.max(0, this.getNowSec() - this.previewStartSec);
+    return (elapsed / beatDurationSec(this.bpm)) % BEATS_PER_PHRASE;
+  }
+
+  public startPreview(trackId: TrackId, bpm: number): void {
+    this.stop();
+    this.unlock();
+    this.setTrackAndBpm(trackId, bpm);
+    this.rebuildMusicBus();
+
+    const now = this.getNowSec();
+    this.mode = 'preview';
+    this.previewStartSec = now + 0.05;
+    this.nextStepTimeSec = this.previewStartSec;
+    this.nextStepIndex = 0;
+    this.countInSteps = 0;
+    this.activeCountInStep = 0;
+    this.roundPhraseOffset = 0;
+    this.roundTotalSteps = Infinity;
+
+    this.startSchedulerLoop();
+  }
+
+  /**
+   * Starts a round (or resumes at startPhraseIndex) preceded by a 4-beat audible count-in.
+   */
+  public startRound(params: {
+    trackId: TrackId;
+    bpm: number;
+    totalPhrases: number;
+    startPhraseIndex?: number;
+    unlockAudio?: boolean;
+  }): ScheduledRoundTiming {
+    this.stop();
+    if (params.unlockAudio !== false) {
+      this.unlock();
+    }
+    this.setTrackAndBpm(params.trackId, params.bpm);
+    this.rebuildMusicBus();
+
+    const now = this.getNowSec();
+    const beatDur = beatDurationSec(params.bpm);
+    const countInStartSec = now + 0.08;
+    const phraseStartSec = countInStartSec + COUNTIN_BEATS * beatDur;
+    const startPhraseIndex = params.startPhraseIndex ?? 0;
+
+    this.mode = 'round';
+    this.countInSteps = COUNTIN_BEATS * STEPS_PER_BEAT;
+    this.activeCountInStep = 0;
+    this.nextStepIndex = 0;
+    this.nextStepTimeSec = countInStartSec;
+    this.roundPhraseOffset = startPhraseIndex;
+    this.roundTotalSteps = Math.max(0, (params.totalPhrases - startPhraseIndex) * STEPS_PER_PHRASE);
+
+    this.startSchedulerLoop();
+
+    return {
+      countInStartSec,
+      phraseStartSec,
+      beatDur,
+      startPhraseIndex,
+    };
+  }
+
+  public stop(): void {
+    this.mode = 'stopped';
+    if (this.timerId !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.timerId);
+      this.timerId = null;
+    }
+    this.rebuildMusicBus();
+  }
+
+  public suspend(): void {
+    this.stop();
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  private startSchedulerLoop(): void {
+    if (typeof window === 'undefined') return;
+    if (this.timerId !== null) window.clearInterval(this.timerId);
+    this.schedule();
+    this.timerId = window.setInterval(() => this.schedule(), SCHEDULER_INTERVAL_MS);
+  }
+
+  private toAudioTime(engineSec: number): number | null {
+    if (!this.ctx || this.ctx.state !== 'running') return null;
+    const nowEngine = this.getNowSec();
+    const delta = engineSec - nowEngine;
+    if (delta < -0.04) return null;
+    return this.ctx.currentTime + Math.max(0, delta);
+  }
+
+  private schedule(): void {
+    if (this.mode === 'stopped') return;
+    const now = this.getNowSec();
+    const stepDur = beatDurationSec(this.bpm) / STEPS_PER_BEAT;
+
+    let guard = 0;
+    while (this.nextStepTimeSec < now + LOOKAHEAD_SEC && guard < 32) {
+      guard++;
+      const audioTime = this.toAudioTime(this.nextStepTimeSec);
+
+      if (this.mode === 'round' && this.activeCountInStep < this.countInSteps) {
+        if (this.activeCountInStep % STEPS_PER_BEAT === 0 && audioTime !== null) {
+          const beatIdx = this.activeCountInStep / STEPS_PER_BEAT;
+          this.playCountInTick(audioTime, beatIdx);
+        }
+        this.activeCountInStep++;
+        this.nextStepTimeSec += stepDur;
+        continue;
+      }
+
+      if (this.mode === 'round' && this.nextStepIndex >= this.roundTotalSteps) {
+        // Done scheduling round steps
+        if (this.timerId !== null) {
+          window.clearInterval(this.timerId);
+          this.timerId = null;
+        }
+        return;
+      }
+
+      const stepInPhrase = this.nextStepIndex % STEPS_PER_PHRASE;
+      const phraseIndex =
+        (this.roundPhraseOffset + Math.floor(this.nextStepIndex / STEPS_PER_PHRASE)) %
+        this.track.phrases.length;
+      const step = this.track.phrases[phraseIndex][stepInPhrase];
+
+      // Subtle swing on odd 16th notes
+      const swingOffset = stepInPhrase % 2 === 1 ? stepDur * this.track.swing : 0;
+      if (audioTime !== null) {
+        this.playTrackStep(step, audioTime + swingOffset, stepDur, stepInPhrase);
+      }
+
+      this.nextStepIndex++;
+      this.nextStepTimeSec += stepDur;
+    }
+  }
+
+  private playCountInTick(time: number, beatIdx: number): void {
+    if (!this.ctx || !this.musicBus) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const isFirst = beatIdx === 0;
+    const freq = isFirst ? 660 : beatIdx === 3 ? 990 : 820;
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, time);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.72, time + 0.06);
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(isFirst ? 0.24 : 0.3, time + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.09);
+
+    osc.connect(gain);
+    gain.connect(this.musicBus);
+    osc.start(time);
+    osc.stop(time + 0.1);
+  }
+
+  private playTrackStep(
+    step: TrackStep,
+    time: number,
+    stepDur: number,
+    stepInPhrase: number
+  ): void {
+    if (step.kick) this.playKick(time, step.kick, stepInPhrase === 0);
+    if (step.clap) this.playClap(time, step.clap);
+    if (step.hat) this.playHat(time, step.hat);
+    if (step.cue) this.playAnswerBeatCue(time, step.cue);
+    if (step.chord) this.playPadChord(time, step.chord, stepDur * STEPS_PER_PHRASE * 0.94);
+    if (step.bass !== undefined) {
+      this.playBass(time, midiToFreq(step.bass), stepDur * (step.bassDur ?? 1.5));
+    }
+    if (step.melody !== undefined) {
+      this.playLead(time, midiToFreq(step.melody), stepDur * (step.melodyDur ?? 1.4));
+    }
+  }
+
+  private playKick(time: number, vel: number, isDownbeat: boolean): void {
+    if (!this.ctx || !this.musicBus) return;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const isSoft = this.track.level === 'beginner';
+    const isPunchy = this.track.level === 'challenge';
+
+    osc.type = 'sine';
+    const startFreq = isPunchy ? 175 : isSoft ? 128 : 152;
+    const endFreq = isDownbeat ? 42 : 48;
+    osc.frequency.setValueAtTime(startFreq, time);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, time + 0.11);
+
+    const amp = vel * (isPunchy ? 0.62 : isSoft ? 0.48 : 0.56);
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(amp, time + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + (isSoft ? 0.22 : 0.18));
+
+    osc.connect(gain);
+    gain.connect(this.musicBus);
+    osc.start(time);
+    osc.stop(time + 0.24);
+  }
+
+  private playClap(time: number, vel: number): void {
+    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    const isSoft = this.track.level === 'beginner';
+
+    // Dual-burst clap for natural snap
+    const offsets = [0, 0.011];
+    offsets.forEach((off, idx) => {
+      if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = isSoft ? 1250 : 1650;
+      filter.Q.value = isSoft ? 0.9 : 1.3;
+
+      const gain = this.ctx.createGain();
+      const peak = vel * (idx === 0 ? 0.2 : 0.34) * (isSoft ? 0.78 : 1);
+      gain.gain.setValueAtTime(0.0001, time + off);
+      gain.gain.linearRampToValueAtTime(peak, time + off + 0.003);
+      gain.gain.exponentialRampToValueAtTime(0.0001, time + off + (idx === 0 ? 0.03 : 0.11));
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.musicBus);
+      src.start(time + off);
+      src.stop(time + off + 0.13);
+    });
+  }
+
+  private playHat(time: number, vel: number): void {
+    if (!this.ctx || !this.musicBus || !this.noiseBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = this.track.level === 'beginner' ? 6200 : 7600;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(vel * 0.11, time + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.042);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    src.start(time);
+    src.stop(time + 0.05);
+  }
+
+  /**
+   * Equally bright, identical acoustic beacon on Beats 4 and 5 so the player
+   * hears both answer windows with total fairness and zero bias.
+   */
+  private playAnswerBeatCue(time: number, vel: number): void {
+    if (!this.ctx || !this.musicBus) return;
+    const rootMidi = this.track.scaleMidi[0] + 12;
+    const freq = midiToFreq(rootMidi);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, time);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.008, time + 0.06);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(vel * 0.13, time + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.11);
+
+    osc.connect(gain);
+    gain.connect(this.musicBus);
+    osc.start(time);
+    osc.stop(time + 0.13);
+  }
+
+  private playBass(time: number, freq: number, dur: number): void {
+    if (!this.ctx || !this.musicBus) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = this.track.voice.bassWave;
+    osc.frequency.setValueAtTime(freq, time);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(this.track.voice.bassFilterHz * 1.8, time);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(180, this.track.voice.bassFilterHz * 0.55),
+      time + Math.min(dur, 0.22)
+    );
+    filter.Q.value = this.track.level === 'beginner' ? 0.6 : 2.2;
+
+    const gain = this.ctx.createGain();
+    const peak =
+      this.track.voice.bassWave === 'sine'
+        ? 0.34
+        : this.track.voice.bassWave === 'triangle'
+          ? 0.27
+          : 0.2;
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + Math.max(0.08, dur));
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    osc.start(time);
+    osc.stop(time + Math.max(0.1, dur + 0.02));
+  }
+
+  private playLead(time: number, freq: number, dur: number): void {
+    if (!this.ctx || !this.musicBus) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = this.track.voice.leadWave;
+    osc.frequency.setValueAtTime(freq, time);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(this.track.voice.leadFilterHz * 1.45, time);
+    filter.frequency.exponentialRampToValueAtTime(
+      Math.max(500, this.track.voice.leadFilterHz * 0.45),
+      time + Math.min(dur, 0.24)
+    );
+
+    const gain = this.ctx.createGain();
+    const peak =
+      this.track.voice.leadWave === 'sine'
+        ? 0.18
+        : this.track.voice.leadWave === 'triangle'
+          ? 0.15
+          : 0.085;
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + Math.max(0.1, dur));
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.musicBus);
+    if (this.delayNode) {
+      gain.connect(this.delayNode);
+    }
+
+    osc.start(time);
+    osc.stop(time + Math.max(0.12, dur + 0.03));
+  }
+
+  private playPadChord(time: number, chordMidi: number[], dur: number): void {
+    if (!this.ctx || !this.musicBus) return;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = this.track.level === 'challenge' ? 1300 : 1050;
+
+    const env = this.ctx.createGain();
+    const peak = this.track.voice.padGain;
+    env.gain.setValueAtTime(0.0001, time);
+    env.gain.linearRampToValueAtTime(peak, time + 0.09);
+    env.gain.setValueAtTime(peak * 0.85, time + Math.max(0.2, dur - 0.25));
+    env.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+    filter.connect(env);
+    env.connect(this.musicBus);
+
+    for (const midi of chordMidi) {
+      const osc = this.ctx.createOscillator();
+      osc.type = this.track.voice.padWave;
+      osc.frequency.setValueAtTime(midiToFreq(midi), time);
+      osc.connect(filter);
+      osc.start(time);
+      osc.stop(time + dur + 0.02);
+    }
+  }
+
+  /**
+   * Bright melodic note added in the active track's key on a correct tap,
+   * never interrupting or ducking the backing track.
+   */
+  public playCorrectNote(streak: number): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const noteMidi = scale[(Math.max(0, streak - 1)) % scale.length];
+    const freq = midiToFreq(noteMidi);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+
+    const bell = this.ctx.createOscillator();
+    bell.type = 'sine';
+    bell.frequency.setValueAtTime(freq * 2, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+
+    const bellGain = this.ctx.createGain();
+    bellGain.gain.setValueAtTime(0.0001, now);
+    bellGain.gain.linearRampToValueAtTime(0.11, now + 0.004);
+    bellGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
+    osc.connect(gain);
+    bell.connect(bellGain);
+    gain.connect(this.sfxGain);
+    bellGain.connect(this.sfxGain);
+    if (this.delayNode) gain.connect(this.delayNode);
+
+    osc.start(now);
+    bell.start(now);
+    osc.stop(now + 0.36);
+    bell.stop(now + 0.24);
+
+    // Subtle sparkle fifth on streak >= 3, plus shimmering upper harmonics at higher combos
+    const playSparkle = (midi: number, delaySec: number, peakGain: number, durSec: number) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + delaySec;
+      const sOsc = this.ctx.createOscillator();
+      sOsc.type = 'sine';
+      sOsc.frequency.setValueAtTime(midiToFreq(midi), t);
+      const sGain = this.ctx.createGain();
+      sGain.gain.setValueAtTime(0.0001, t);
+      sGain.gain.linearRampToValueAtTime(peakGain, t + 0.007);
+      sGain.gain.exponentialRampToValueAtTime(0.0001, t + durSec);
+      sOsc.connect(sGain);
+      sGain.connect(this.sfxGain);
+      if (this.delayNode) sGain.connect(this.delayNode);
+      sOsc.start(t);
+      sOsc.stop(t + durSec + 0.02);
+    };
+
+    if (streak >= 2) {
+      playSparkle(scale[(streak + 1) % scale.length], 0.052, streak >= 4 ? 0.14 : 0.1, 0.28);
+    }
+    if (streak >= 4) {
+      playSparkle(scale[(streak + 3) % scale.length] + 12, 0.104, 0.085, 0.3);
+    }
+    if (streak >= 7) {
+      playSparkle(scale[streak % scale.length] + 12, 0.156, 0.075, 0.34);
+    }
+  }
+
+  /**
+   * Gentle, non-harsh descending soft bonk on a wrong tap. Backing track continues.
+   */
+  public playWrongNote(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(125, now + 0.16);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.22, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  /**
+   * Subtle muted tactile tick when tapping a cell before beat 4 (no penalty).
+   */
+  public playEarlyTick(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.04);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.07, now + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.06);
+  }
+
+  /**
+   * Playful soft chime when tapping cells on the live start-screen hive (only if unlocked).
+   */
+  public playIdleTap(cellIndex: number): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const midi = scale[cellIndex % scale.length];
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(midiToFreq(midi), now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
+  public playFanfare(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime + 0.04;
+    const notes = this.track.fanfareMidi;
+    notes.forEach((midi, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.075;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(midiToFreq(midi), t);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.2, t + 0.008);
+      gain.gain.exponentialRampToValueAtTime(
+        0.0001,
+        t + (idx === notes.length - 1 ? 0.65 : 0.28)
+      );
+
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.7);
+    });
+  }
+}

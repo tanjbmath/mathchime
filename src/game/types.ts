@@ -1,0 +1,206 @@
+export type Operation = 'add' | 'sub' | 'mul' | 'div' | 'mixed';
+export type ConcreteOperation = 'add' | 'sub' | 'mul' | 'div';
+export type MathLevel = 'beginner' | 'standard' | 'challenge';
+export type CellCount = 3 | 5 | 7;
+export type TrackId =
+  | 'driftwood-lullaby'
+  | 'pearl-tide'
+  | 'kelp-sway'
+  | 'lagoon-drift'
+  | 'sunlit-current'
+  | 'dolphin-hop'
+  | 'coral-bounce'
+  | 'starfish-groove'
+  | 'riptide-rush'
+  | 'manta-glide'
+  | 'abyssal-sprint'
+  | 'tsunami-pulse';
+
+export const RANDOM_TRACK_ID = 'random' as const;
+export type TrackSelection = TrackId | typeof RANDOM_TRACK_ID;
+
+export const THEME_IDS = ['reef', 'ember', 'aurora'] as const;
+export type ThemeId = (typeof THEME_IDS)[number];
+export const DEFAULT_THEME_ID: ThemeId = 'reef';
+
+export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
+export type PlayPhase = 'idle' | 'countin' | 'phrase';
+
+export type BeeMood = 'idle' | 'happy' | 'streak' | 'super' | 'oops' | 'celebrate';
+
+export interface GameSettings {
+  operation: Operation;
+  mathLevel: MathLevel;
+  cellCount: CellCount;
+  trackId: TrackSelection;
+  bpm: number;
+}
+
+export interface ResolvedRoundSettings extends Omit<GameSettings, 'trackId'> {
+  trackId: TrackId;
+}
+
+export interface Question {
+  id: number;
+  key: string;
+  a: number;
+  b: number;
+  op: ConcreteOperation;
+  symbol: '+' | '−' | '×' | '÷';
+  answer: number;
+  choices: number[];
+  correctIndex: number;
+}
+
+export type PhraseOutcome = 'pending' | 'correct' | 'wrong' | 'missed';
+
+export interface RoundStats {
+  score: number;
+  streak: number;
+  bestStreak: number;
+  correct: number;
+  wrong: number;
+  missed: number;
+  totalAnswered: number;
+  beat4Hits: number;
+  beat5Hits: number;
+}
+
+export interface RoundSummary extends RoundStats {
+  totalQuestions: number;
+  accuracy: number;
+  isNewBest: boolean;
+  previousBestScore: number;
+  settings: ResolvedRoundSettings;
+}
+
+export interface PersonalBestRecord {
+  score: number;
+  accuracy: number;
+  bestStreak: number;
+  correct: number;
+  updatedAt: number;
+}
+
+export interface StoredPreferences {
+  muted: boolean;
+  reducedMotion: boolean;
+  theme: ThemeId;
+  settings: GameSettings;
+}
+
+export interface AxialCoord {
+  q: number;
+  r: number;
+}
+
+export interface HexPoint {
+  x: number;
+  y: number;
+}
+
+export interface HexCellLayout {
+  index: number;
+  keyLabel: string;
+  q: number;
+  r: number;
+  cx: number;
+  cy: number;
+  radius: number;
+  vertices: HexPoint[];
+  neighbors: number[];
+  isCenter: boolean;
+}
+
+export interface DormantHexLayout {
+  id: string;
+  q: number;
+  r: number;
+  cx: number;
+  cy: number;
+  radius: number;
+  vertices: HexPoint[];
+  ring: number; // 1 = directly touching active cluster, 2 = outer decorative shell
+  nearestActiveIndex: number;
+}
+
+export interface HexSeamEdge {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  cellA: number;
+  cellB: number; // -1 if border to dormant/outer chassis
+  kind: 'inner' | 'outer' | 'question-inner' | 'question-outer';
+}
+
+export interface HexClusterLayout {
+  cellCount: CellCount;
+  width: number;
+  height: number;
+  hexRadius: number;
+  hexWidth: number;
+  hexHeight: number;
+  cells: HexCellLayout[];
+  questionCells: HexCellLayout[];
+  dormant: DormantHexLayout[];
+  edges: HexSeamEdge[];
+}
+
+export interface TapFeedback {
+  id: number;
+  kind: 'correct' | 'wrong' | 'early' | 'missed';
+  text: string;
+  points?: number;
+  streak?: number;
+  tierUp?: boolean;
+  beatSlot?: 4 | 5;
+  tappedIndex?: number;
+  correctIndex?: number;
+  createdAt: number;
+}
+
+export interface TrackStep {
+  melody?: number;
+  melodyDur?: number; // in 16th steps
+  bass?: number;
+  bassDur?: number;
+  chord?: number[];
+  kick?: number;
+  clap?: number;
+  hat?: number;
+  cue?: number; // equally clear answer-beat cue on beats 4 & 5
+}
+
+export interface TrackDefinition {
+  id: TrackId;
+  name: string;
+  tagline: string;
+  level: MathLevel;
+  defaultBpm: number;
+  keyLabel: string;
+  accentHex: string;
+  scaleMidi: number[]; // pentatonic / bright scale for correct-tap notes
+  fanfareMidi: number[];
+  swing: number; // subtle 16th-note swing (0..0.18)
+  voice: {
+    leadWave: OscillatorType;
+    leadFilterHz: number;
+    bassWave: OscillatorType;
+    bassFilterHz: number;
+    padWave: OscillatorType;
+    padGain: number;
+    delayTimeBeats: number;
+    delayFeedback: number;
+  };
+  phrases: TrackStep[][]; // 4 phrases x 20 sixteenth-note steps (5 beats * 4)
+}
+
+export const DEFAULT_SETTINGS: GameSettings = {
+  operation: 'add',
+  mathLevel: 'beginner',
+  cellCount: 5,
+  trackId: RANDOM_TRACK_ID,
+  bpm: 70,
+};
