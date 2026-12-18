@@ -2,11 +2,12 @@ import React from 'react';
 import { Home, Play, RotateCcw } from 'lucide-react';
 import { operationLabel } from '../game/questions';
 import { getTrack } from '../game/tracks';
-import type { RoundSummary, ThemeId } from '../game/types';
+import type { GameMode, RoundSummary, ThemeId } from '../game/types';
 import { RoboBee } from './RoboBee';
 
 interface PauseModalProps {
   theme?: ThemeId;
+  mode?: GameMode;
   onResume: () => void;
   onRestart: () => void;
   onReturnTitle: () => void;
@@ -14,6 +15,7 @@ interface PauseModalProps {
 
 export const PauseModal: React.FC<PauseModalProps> = ({
   theme = 'reef',
+  mode = 'rhythm',
   onResume,
   onRestart,
   onReturnTitle,
@@ -35,7 +37,9 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             Paused
           </h2>
           <p className="text-sm text-[var(--text-muted)]">
-            You’ll get a short count-in when you resume.
+            {mode === 'cross'
+              ? 'Take a breather — your board is waiting.'
+              : 'You’ll get a short count-in when you resume.'}
           </p>
         </div>
 
@@ -83,6 +87,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   onReplay,
   onReturnTitle,
 }) => {
+  const isCross = summary.settings.mode === 'cross';
   const track = getTrack(summary.settings.trackId);
   const topHeadline =
     theme === 'ember'
@@ -90,8 +95,18 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
       : theme === 'aurora'
         ? 'Aurora Master!'
         : 'Reef Master!';
-  const headline =
-    summary.accuracy >= 90
+  const endedNoMoves = isCross && Boolean(summary.endedNoMoves);
+  const headline = isCross
+    ? endedNoMoves
+      ? 'All Links Found!'
+      : summary.correct >= 8 && summary.accuracy >= 80
+        ? topHeadline
+        : summary.correct >= 4
+          ? 'Great Linking!'
+          : summary.correct > 0
+            ? 'Nice Practice!'
+            : 'Time’s Up'
+    : summary.accuracy >= 90
       ? topHeadline
       : summary.accuracy >= 70
         ? 'Smooth Sailing!'
@@ -105,11 +120,12 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
       aria-modal="true"
       aria-labelledby="results-heading"
       data-testid="results-modal"
+      data-end-reason={isCross ? (endedNoMoves ? 'no-moves' : 'time') : 'complete'}
       className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[var(--bg-scrim)] overflow-y-auto"
     >
       <div className="hive-plaque w-full max-w-[400px] rounded-2xl p-6 sm:p-7 flex flex-col items-center gap-5 text-center">
         <RoboBee
-          mood={summary.accuracy >= 70 ? 'celebrate' : 'happy'}
+          mood={endedNoMoves || summary.accuracy >= 70 ? 'celebrate' : 'happy'}
           streak={summary.bestStreak}
           size={72}
           theme={theme}
@@ -128,8 +144,15 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
             {headline}
           </h2>
           <p className="text-xs sm:text-sm text-[var(--text-muted)]">
-            {operationLabel(summary.settings.operation)} · {summary.settings.cellCount} tiles ·{' '}
-            {track.name} · {summary.settings.bpm} BPM
+            {isCross
+              ? `Cross Link · ${operationLabel(summary.settings.operation)} · ${summary.settings.crossSize} tiles${
+                  endedNoMoves
+                    ? ' · No more links left'
+                    : (summary.boardsCleared ?? 0) > 0
+                      ? ' · All tiles lit'
+                      : ''
+                }`
+              : `${operationLabel(summary.settings.operation)} · ${summary.settings.cellCount} tiles · ${track.name} · ${summary.settings.bpm} BPM`}
           </p>
         </div>
 
@@ -163,16 +186,20 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
             </span>
           </div>
           <div className="flex flex-col items-center border-x border-[var(--border-divider-soft)]">
-            <span className="text-[11px] font-semibold text-[var(--text-muted)]">Correct</span>
+            <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+              {isCross ? 'Solved' : 'Correct'}
+            </span>
             <span
               data-testid="results-correct"
               className="font-arcade text-2xl font-black text-[var(--text-primary)] tabular-nums mt-0.5"
             >
-              {summary.correct}/{summary.totalQuestions}
+              {isCross ? summary.correct : `${summary.correct}/${summary.totalQuestions}`}
             </span>
           </div>
           <div className="flex flex-col items-center">
-            <span className="text-[11px] font-semibold text-[var(--text-muted)]">Best streak</span>
+            <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+              {isCross ? 'Best chain' : 'Best streak'}
+            </span>
             <span
               data-testid="results-streak"
               className="font-arcade text-2xl font-black text-[var(--accent-streak)] tabular-nums mt-0.5"

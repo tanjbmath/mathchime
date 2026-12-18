@@ -23,15 +23,25 @@ export const THEME_IDS = ['reef', 'ember', 'aurora'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 export const DEFAULT_THEME_ID: ThemeId = 'reef';
 
+export const GAME_MODES = ['rhythm', 'cross'] as const;
+export type GameMode = (typeof GAME_MODES)[number];
+export const DEFAULT_GAME_MODE: GameMode = 'rhythm';
+
+export const CROSS_BOARD_SIZES = [10, 19, 24] as const;
+export type CrossBoardSize = (typeof CROSS_BOARD_SIZES)[number];
+export const DEFAULT_CROSS_SIZE: CrossBoardSize = 19;
+
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 export type PlayPhase = 'idle' | 'countin' | 'phrase';
 
 export type BeeMood = 'idle' | 'happy' | 'streak' | 'super' | 'oops' | 'celebrate';
 
 export interface GameSettings {
+  mode: GameMode;
   operation: Operation;
   mathLevel: MathLevel;
   cellCount: CellCount;
+  crossSize: CrossBoardSize;
   trackId: TrackSelection;
   bpm: number;
 }
@@ -71,6 +81,8 @@ export interface RoundSummary extends RoundStats {
   accuracy: number;
   isNewBest: boolean;
   previousBestScore: number;
+  boardsCleared?: number;
+  endedNoMoves?: boolean;
   settings: ResolvedRoundSettings;
 }
 
@@ -150,7 +162,7 @@ export interface HexClusterLayout {
 
 export interface TapFeedback {
   id: number;
-  kind: 'correct' | 'wrong' | 'early' | 'missed';
+  kind: 'correct' | 'wrong' | 'early' | 'missed' | 'info';
   text: string;
   points?: number;
   streak?: number;
@@ -198,9 +210,11 @@ export interface TrackDefinition {
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
+  mode: DEFAULT_GAME_MODE,
   operation: 'add',
   mathLevel: 'beginner',
   cellCount: 5,
+  crossSize: DEFAULT_CROSS_SIZE,
   trackId: RANDOM_TRACK_ID,
   bpm: 70,
 };

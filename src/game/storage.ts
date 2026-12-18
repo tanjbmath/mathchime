@@ -2,10 +2,16 @@ import { settingsBestKey } from './rules';
 import { sanitizeThemeId } from './themes';
 import { getDefaultTrackForLevel, getTracksForLevel } from './tracks';
 import {
+  CROSS_BOARD_SIZES,
+  DEFAULT_CROSS_SIZE,
+  DEFAULT_GAME_MODE,
   DEFAULT_SETTINGS,
   DEFAULT_THEME_ID,
+  GAME_MODES,
   RANDOM_TRACK_ID,
   type CellCount,
+  type CrossBoardSize,
+  type GameMode,
   type GameSettings,
   type MathLevel,
   type Operation,
@@ -61,6 +67,9 @@ export function sanitizeSettings(
   const validLevels: MathLevel[] = ['beginner', 'standard', 'challenge'];
   const validCells: CellCount[] = [3, 5, 7];
 
+  const mode: GameMode = (GAME_MODES as readonly string[]).includes(obj.mode as string)
+    ? (obj.mode as GameMode)
+    : DEFAULT_GAME_MODE;
   const operation = validOps.includes(obj.operation as Operation)
     ? (obj.operation as Operation)
     : DEFAULT_SETTINGS.operation;
@@ -70,20 +79,49 @@ export function sanitizeSettings(
   const cellCount = validCells.includes(obj.cellCount as CellCount)
     ? (obj.cellCount as CellCount)
     : DEFAULT_SETTINGS.cellCount;
+  const crossSize: CrossBoardSize = (CROSS_BOARD_SIZES as readonly number[]).includes(
+    obj.crossSize as number
+  )
+    ? (obj.crossSize as CrossBoardSize)
+    : DEFAULT_CROSS_SIZE;
 
   const allowExplicitTrack = options?.allowExplicitTrack !== false;
   const fallbackBpm = getDefaultTrackForLevel(mathLevel).defaultBpm;
   if (!allowExplicitTrack || obj.trackId === RANDOM_TRACK_ID || typeof obj.trackId !== 'string') {
-    return { operation, mathLevel, cellCount, trackId: RANDOM_TRACK_ID, bpm: fallbackBpm };
+    return {
+      mode,
+      operation,
+      mathLevel,
+      cellCount,
+      crossSize,
+      trackId: RANDOM_TRACK_ID,
+      bpm: fallbackBpm,
+    };
   }
 
   const allowedTracks = getTracksForLevel(mathLevel);
   const matched = allowedTracks.find((t) => t.id === (obj.trackId as TrackId));
   if (!matched) {
-    return { operation, mathLevel, cellCount, trackId: RANDOM_TRACK_ID, bpm: fallbackBpm };
+    return {
+      mode,
+      operation,
+      mathLevel,
+      cellCount,
+      crossSize,
+      trackId: RANDOM_TRACK_ID,
+      bpm: fallbackBpm,
+    };
   }
 
-  return { operation, mathLevel, cellCount, trackId: matched.id, bpm: matched.defaultBpm };
+  return {
+    mode,
+    operation,
+    mathLevel,
+    cellCount,
+    crossSize,
+    trackId: matched.id,
+    bpm: matched.defaultBpm,
+  };
 }
 
 export function loadPreferences(): StoredPreferences {

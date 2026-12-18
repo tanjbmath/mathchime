@@ -1,5 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  CROSS_BASE_POINTS,
+  CROSS_BOARD_CONFIG,
+  CROSS_COORDS,
+  CROSS_INTERSECTION_BONUS,
+  CROSS_MAX_STREAK_STEPS,
+  CROSS_STREAK_STEP,
+  buildCrossHexLayout,
+  canonicalCrossLineKey,
+  computeCrossPoints,
+  countRemainingCrossLinks,
+  countSolvedCrossTiles,
+  enumerateConnectedTriples,
+  enumerateStraightTriples,
+  evaluateCrossEquation,
+  findSharedCrossTiles,
+  generateCrossBoard,
+  getCollinearThirdIndex,
+  getShowcaseCrossData,
+  hasRemainingCrossLink,
+  isStraightCrossTriple,
+  isValidCrossStep,
+  pickHintLine,
+  type CrossSolvedLine,
+} from './cross';
 import { buildHexClusterLayout, hexDistance } from './hex';
 import { canonicalQuestionKey, generateQuestion } from './questions';
 import {
@@ -18,6 +43,7 @@ import {
   isComboMilestone,
   phraseDurationSec,
   praiseForStreak,
+  settingsBestKey,
   summarizeRound,
 } from './rules';
 import { sanitizeSettings } from './storage';
@@ -38,11 +64,15 @@ import {
   sanitizeThemeId,
 } from './themes';
 import {
+  CROSS_BOARD_SIZES,
+  DEFAULT_CROSS_SIZE,
+  DEFAULT_GAME_MODE,
   DEFAULT_SETTINGS,
   DEFAULT_THEME_ID,
   RANDOM_TRACK_ID,
   THEME_IDS,
   type CellCount,
+  type CrossBoardSize,
   type MathLevel,
   type Operation,
 } from './types';
@@ -608,4 +638,339 @@ test('three themes cycle cleanly, sanitize invalid ids, and define distinct visu
   assert.equal(getComboTier(4).label, 'Current');
   assert.equal(getComboTier(4, 'ember').label, 'Blaze');
   assert.equal(getComboTier(4, 'aurora').label, 'Shimmer');
+});
+
+test('cross-number hex layouts are connected, centered, in-bounds, and comfortably sized on mobile', () => {
+  for (const size of CROSS_BOARD_SIZES) {
+    const layout = buildCrossHexLayout(size, 350, 360, 12);
+    assert.equal(layout.cells.length, size);
+    assert.equal(layout.size, size);
+    assert.ok(layout.hexWidth >= 50, `size=${size} hexWidth=${layout.hexWidth.toFixed(1)} should be >= 50`);
+
+    // Connectivity via BFS
+    const visited = new Set<number>([0]);
+    const queue = [0];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const n of layout.cells[cur].neighbors) {
+        if (!visited.has(n)) {
+          visited.add(n);
+          queue.push(n);
+        }
+      }
+    }
+    assert.equal(visited.size, size, `cross layout size=${size} must be connected`);
+
+    // Zero out-of-bounds vertices and symmetric horizontal center
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const cell of layout.cells) {
+      for (const v of cell.vertices) {
+        assert.ok(v.x >= -1 && v.x <= 351, `size=${size} vertex x out of bounds: ${v.x}`);
+        assert.ok(v.y >= -1 && v.y <= 361, `size=${size} vertex y out of bounds: ${v.y}`);
+        if (v.x < minX) minX = v.x;
+        if (v.x > maxX) maxX = v.x;
+      }
+    }
+    assert.ok(
+      Math.abs((minX + maxX) / 2 - layout.centerX) < 0.01,
+      `size=${size} should be horizontally centered`
+    );
+  }
+});
+
+test('cross-number straight triple enumeration and collinear lookup match exact hex lines', () => {
+  const expectedCounts: Record<CrossBoardSize, { directed: number; undirected: number }> = {
+    10: { directed: 16, undirected: 8 },
+    19: { directed: 54, undirected: 27 },
+    24: { directed: 76, undirected: 38 },
+  };
+
+  for (const size of CROSS_BOARD_SIZES) {
+    const triples = enumerateStraightTriples(size);
+    const undirected = new Set(triples.map((t) => t.undirectedKey));
+    assert.equal(triples.length, expectedCounts[size].directed, `size=${size} directed count`);
+    assert.equal(undirected.size, expectedCounts[size].undirected, `size=${size} undirected count`);
+
+    const coords = CROSS_COORDS[size];
+    for (const t of triples) {
+      const [i0, i1, i2] = t.indices;
+      const a = coords[i0];
+      const b = coords[i1];
+      const c = coords[i2];
+      assert.equal(hexDistance(a, b), 1);
+      assert.equal(hexDistance(b, c), 1);
+      assert.equal(c.q - b.q, b.q - a.q, 'axial dq must be collinear');
+      assert.equal(c.r - b.r, b.r - a.r, 'axial dr must be collinear');
+      assert.equal(getCollinearThirdIndex(size, i0, i1), i2);
+    }
+  }
+});
+
+test('cross-number connected triples include turning paths and isValidCrossStep validates straight/120°/60° steps', () => {
+  for (const size of CROSS_BOARD_SIZES) {
+    const straight = enumerateStraightTriples(size);
+    const connected = enumerateConnectedTriples(size);
+    assert.ok(
+      connected.length > straight.length * 3,
+      `size=${size}: connected (${connected.length}) should vastly exceed straight (${straight.length})`
+    );
+    const coords = CROSS_COORDS[size];
+    let straightCount = 0;
+    let turnCount = 0;
+    for (const t of connected) {
+      const [i0, i1, i2] = t.indices;
+      assert.notEqual(i0, i1);
+      assert.notEqual(i1, i2);
+      assert.notEqual(i0, i2);
+      assert.equal(hexDistance(coords[i0], coords[i1]), 1);
+      assert.equal(hexDistance(coords[i1], coords[i2]), 1);
+      assert.equal(isStraightCrossTriple(size, i0, i1, i2), t.isStraight);
+      assert.equal(isValidCrossStep(size, [i0], i1), true);
+      assert.equal(isValidCrossStep(size, [i0, i1], i2), true);
+      if (t.isStraight) straightCount++;
+      else turnCount++;
+    }
+    assert.equal(straightCount, straight.length);
+    assert.ok(turnCount > 0);
+  }
+
+  // On 10-tile board: 3=(-1,0), 4=(0,0), 5=(1,0), 0=(0,-1), 1=(1,-1), 8=(0,1), 6=(2,0)
+  assert.equal(isValidCrossStep(10, [3, 4], 5), true, 'straight continuation');
+  assert.equal(isValidCrossStep(10, [1, 4], 8), true, '120-degree interior bend');
+  assert.equal(isValidCrossStep(10, [3, 4], 0), true, '60-degree tight interior turn');
+  assert.equal(isStraightCrossTriple(10, 3, 4, 5), true);
+  assert.equal(isStraightCrossTriple(10, 1, 4, 8), false);
+  assert.equal(isStraightCrossTriple(10, 3, 4, 0), false);
+  assert.equal(isValidCrossStep(10, [3, 4], 3), false, 'backtrack to start rejected');
+  assert.equal(isValidCrossStep(10, [3, 4], 4), false, 'duplicate current tile rejected');
+  assert.equal(isValidCrossStep(10, [3, 4], 6), false, 'non-neighbor rejected');
+  assert.equal(isValidCrossStep(10, [3, 4, 5], 6), false, 'length 3 cannot extend');
+  assert.equal(isValidCrossStep(10, [], -1), false, 'negative index rejected');
+  assert.equal(isValidCrossStep(10, [], 10), false, 'out-of-range index rejected');
+});
+
+test('evaluateCrossEquation validates all operations and rejects zero/inexact division', () => {
+  assert.deepEqual(evaluateCrossEquation(3, 4, 7, 'add'), { valid: true, op: 'add', symbol: '+' });
+  assert.equal(evaluateCrossEquation(3, 4, 8, 'add').valid, false);
+  assert.deepEqual(evaluateCrossEquation(9, 4, 5, 'sub'), { valid: true, op: 'sub', symbol: '−' });
+  assert.equal(evaluateCrossEquation(4, 9, 5, 'sub').valid, false);
+  assert.deepEqual(evaluateCrossEquation(3, 4, 12, 'mul'), { valid: true, op: 'mul', symbol: '×' });
+  assert.equal(evaluateCrossEquation(3, 4, 11, 'mul').valid, false);
+  assert.deepEqual(evaluateCrossEquation(12, 4, 3, 'div'), { valid: true, op: 'div', symbol: '÷' });
+  assert.equal(evaluateCrossEquation(10, 0, 0, 'div').valid, false);
+  assert.equal(evaluateCrossEquation(10, 3, 3, 'div').valid, false);
+  assert.deepEqual(evaluateCrossEquation(2, 5, 10, 'mixed'), { valid: true, op: 'mul', symbol: '×' });
+  assert.equal(evaluateCrossEquation(2, 5, 11, 'mixed').valid, false);
+
+  // Showcase datasets are genuinely valid intersecting equations for every operation
+  for (const op of ['add', 'sub', 'mul', 'div', 'mixed'] as Operation[]) {
+    const sc = getShowcaseCrossData(op);
+    assert.equal(sc.values.length, 10);
+    const [p0, p1, p2] = sc.primaryLine;
+    const [s0, s1, s2] = sc.secondaryLine;
+    assert.equal(evaluateCrossEquation(sc.values[p0], sc.values[p1], sc.values[p2], sc.primaryOp).valid, true);
+    assert.equal(evaluateCrossEquation(sc.values[s0], sc.values[s1], sc.values[s2], sc.secondaryOp).valid, true);
+    assert.equal(sc.primaryLine.some((idx) => sc.secondaryLine.includes(idx)), true);
+    assert.equal(isValidCrossStep(10, [p0, p1], p2), true);
+    assert.equal(isValidCrossStep(10, [s0, s1], s2), true);
+    assert.equal(isStraightCrossTriple(10, p0, p1, p2), true, `${op} showcase primary is straight`);
+    assert.equal(isStraightCrossTriple(10, s0, s1, s2), false, `${op} showcase secondary turns a corner`);
+  }
+});
+
+test('generateCrossBoard guarantees 100% tile solvability (zero dead ends) across all 5 ops × 3 levels × 3 sizes', () => {
+  const rng = mulberry32(777);
+  const ops: Operation[] = ['add', 'sub', 'mul', 'div', 'mixed'];
+  const levels: MathLevel[] = ['beginner', 'standard', 'challenge'];
+  let id = 0;
+
+  for (const operation of ops) {
+    for (const mathLevel of levels) {
+      for (const size of CROSS_BOARD_SIZES) {
+        assert.equal(CROSS_BOARD_CONFIG[size].targetCount, size);
+        for (let seed = 0; seed < 5; seed++) {
+          const board = generateCrossBoard({ id: ++id, size, operation, mathLevel, rng });
+          assert.equal(board.values.length, size);
+          assert.equal(board.targetCount, size);
+          assert.equal(
+            board.coveredCount,
+            size,
+            `${operation}/${mathLevel}/${size} seed=${seed}: coveredCount=${board.coveredCount} !== ${size}`
+          );
+          for (const v of board.values) {
+            assert.ok(Number.isInteger(v) && v >= 1, `${operation}/${mathLevel}/${size}: expected positive int, got ${v}`);
+          }
+
+          // Re-verify every reported validLine is genuinely valid and connected
+          const coveredCheck = new Set<number>();
+          for (const l of board.validLines) {
+            const [a, b, c] = l.indices;
+            assert.equal(isValidCrossStep(size, [a, b], c), true);
+            assert.equal(
+              evaluateCrossEquation(board.values[a], board.values[b], board.values[c], operation).valid,
+              true
+            );
+            coveredCheck.add(a);
+            coveredCheck.add(b);
+            coveredCheck.add(c);
+          }
+          assert.equal(coveredCheck.size, size);
+
+          // Simulate solving random valid paths first, then finishing via pickHintLine -> must reach size/size
+          const solvedLines: CrossSolvedLine[] = [];
+          const solvedKeys = new Set<string>();
+          const randomStarts = Math.min(3, board.validLines.length);
+          for (let r = 0; r < randomStarts && countSolvedCrossTiles(solvedLines) < size; r++) {
+            const pick = board.validLines[Math.floor(rng() * board.validLines.length)];
+            if (solvedKeys.has(pick.undirectedKey)) continue;
+            solvedKeys.add(pick.undirectedKey);
+            solvedLines.push({
+              id: solvedLines.length + 1,
+              indices: pick.indices,
+              values: pick.values,
+              op: pick.op,
+              symbol: pick.symbol,
+              undirectedKey: pick.undirectedKey,
+              sharedIndices: findSharedCrossTiles(pick.indices, solvedLines),
+              solvedAt: 0,
+            });
+          }
+
+          let guard = size * 2;
+          while (countSolvedCrossTiles(solvedLines) < size && guard-- > 0) {
+            const hint = pickHintLine(board, solvedLines);
+            assert.ok(
+              hint !== null,
+              `${operation}/${mathLevel}/${size} seed=${seed}: pickHintLine returned null with ${countSolvedCrossTiles(solvedLines)}/${size} solved`
+            );
+            assert.equal(solvedKeys.has(hint.undirectedKey), false);
+            const shared = findSharedCrossTiles(hint.indices, solvedLines);
+            assert.ok(
+              3 - shared.length >= 1,
+              `${operation}/${mathLevel}/${size}: hint must cover >= 1 unsolved tile while unsolved tiles remain`
+            );
+            solvedKeys.add(hint.undirectedKey);
+            solvedLines.push({
+              id: solvedLines.length + 1,
+              indices: hint.indices,
+              values: hint.values,
+              op: hint.op,
+              symbol: hint.symbol,
+              undirectedKey: hint.undirectedKey,
+              sharedIndices: shared,
+              solvedAt: 0,
+            });
+          }
+          assert.equal(
+            countSolvedCrossTiles(solvedLines),
+            size,
+            `${operation}/${mathLevel}/${size} seed=${seed}: solver did not clear full hive`
+          );
+        }
+      }
+    }
+  }
+
+  // Two default (Web Crypto-backed) runs produce distinct random boards
+  const a = generateCrossBoard({ id: 1, size: 19, operation: 'add', mathLevel: 'beginner' });
+  const b = generateCrossBoard({ id: 2, size: 19, operation: 'add', mathLevel: 'beginner' });
+  assert.notDeepEqual(a.values, b.values, 'unseeded cross boards should vary across rounds');
+});
+
+test('cross-number keys, intersections, scoring, hints, and mode/crossSize persistence behave cleanly', () => {
+  assert.equal(canonicalCrossLineKey(3, 4, 5), canonicalCrossLineKey(5, 4, 3));
+  assert.notEqual(canonicalCrossLineKey(3, 4, 5), canonicalCrossLineKey(0, 4, 8));
+
+  assert.deepEqual(findSharedCrossTiles([0, 4, 8], [{ indices: [3, 4, 5] }]), [4]);
+  assert.deepEqual(findSharedCrossTiles([0, 1, 2], [{ indices: [7, 8, 9] }]), []);
+  assert.equal(countSolvedCrossTiles([]), 0);
+  assert.equal(countSolvedCrossTiles([{ indices: [3, 4, 5] }]), 3);
+  assert.equal(countSolvedCrossTiles([{ indices: [3, 4, 5] }, { indices: [1, 4, 8] }]), 5);
+
+  assert.deepEqual(computeCrossPoints({ streakBefore: 0, sharedCount: 0 }), {
+    total: CROSS_BASE_POINTS,
+    base: CROSS_BASE_POINTS,
+    streakBonus: 0,
+    crossBonus: 0,
+  });
+  assert.deepEqual(computeCrossPoints({ streakBefore: 3, sharedCount: 1 }), {
+    total: CROSS_BASE_POINTS + 3 * CROSS_STREAK_STEP + CROSS_INTERSECTION_BONUS,
+    base: CROSS_BASE_POINTS,
+    streakBonus: 3 * CROSS_STREAK_STEP,
+    crossBonus: CROSS_INTERSECTION_BONUS,
+  });
+  assert.equal(
+    computeCrossPoints({ streakBefore: 99, sharedCount: 0 }).streakBonus,
+    CROSS_MAX_STREAK_STEPS * CROSS_STREAK_STEP
+  );
+
+  // pickHintLine skips already-solved segments
+  const board = generateCrossBoard({ id: 1, size: 19, operation: 'add', mathLevel: 'beginner', rng: mulberry32(99) });
+  const firstHint = pickHintLine(board, []);
+  assert.ok(firstHint !== null);
+  const secondHint = pickHintLine(board, [
+    {
+      id: 1,
+      indices: firstHint.indices,
+      values: firstHint.values,
+      op: firstHint.op,
+      symbol: firstHint.symbol,
+      undirectedKey: firstHint.undirectedKey,
+      sharedIndices: [],
+      solvedAt: 0,
+    },
+  ]);
+  assert.ok(secondHint === null || secondHint.undirectedKey !== firstHint.undirectedKey);
+
+  // Exhausting all valid links via pickHintLine reaches remainingLinks === 0 and pickHintLine === null
+  const exhaustBoard = generateCrossBoard({ id: 5, size: 10, operation: 'mixed', mathLevel: 'beginner', rng: mulberry32(314) });
+  const totalUnique = new Set(exhaustBoard.validLines.map((l) => l.undirectedKey)).size;
+  const solvedKeys = new Set<string>();
+  const solvedList: CrossSolvedLine[] = [];
+  assert.equal(countRemainingCrossLinks(exhaustBoard, solvedKeys), totalUnique);
+  assert.equal(hasRemainingCrossLink(exhaustBoard, solvedKeys), true);
+  while (hasRemainingCrossLink(exhaustBoard, solvedKeys)) {
+    const before = countRemainingCrossLinks(exhaustBoard, solvedKeys);
+    const next = pickHintLine(exhaustBoard, solvedList);
+    assert.ok(next !== null, `expected hint while ${before} links remain`);
+    solvedKeys.add(next.undirectedKey);
+    solvedList.push({
+      id: solvedList.length + 1,
+      indices: next.indices,
+      values: next.values,
+      op: next.op,
+      symbol: next.symbol,
+      undirectedKey: next.undirectedKey,
+      sharedIndices: findSharedCrossTiles(next.indices, solvedList),
+      solvedAt: 0,
+    });
+    assert.equal(countRemainingCrossLinks(exhaustBoard, solvedKeys), before - 1);
+  }
+  assert.equal(countRemainingCrossLinks(exhaustBoard, solvedKeys), 0);
+  assert.equal(hasRemainingCrossLink(exhaustBoard, solvedKeys), false);
+  assert.equal(pickHintLine(exhaustBoard, solvedList), null);
+  assert.equal(solvedList.length, totalUnique);
+  assert.equal(DEFAULT_SETTINGS.mode, DEFAULT_GAME_MODE);
+  assert.equal(DEFAULT_SETTINGS.crossSize, DEFAULT_CROSS_SIZE);
+  assert.equal(sanitizeSettings({}).mode, 'rhythm');
+  assert.equal(sanitizeSettings({}).crossSize, 19);
+  assert.equal(sanitizeSettings({ mode: 'cross', crossSize: 24 }).mode, 'cross');
+  assert.equal(sanitizeSettings({ mode: 'cross', crossSize: 24 }).crossSize, 24);
+  assert.equal(
+    sanitizeSettings({ mode: 'bogus' as never, crossSize: 99 as never }).mode,
+    'rhythm'
+  );
+  assert.equal(
+    sanitizeSettings({ mode: 'bogus' as never, crossSize: 99 as never }).crossSize,
+    19
+  );
+  assert.equal(
+    settingsBestKey({ mode: 'rhythm', operation: 'add', mathLevel: 'beginner', cellCount: 5, crossSize: 19 }),
+    'add:beginner:5'
+  );
+  assert.equal(
+    settingsBestKey({ mode: 'cross', operation: 'add', mathLevel: 'beginner', cellCount: 5, crossSize: 24 }),
+    'cross:add:beginner:24'
+  );
 });

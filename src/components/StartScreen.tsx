@@ -1,6 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Flame,
   MoonStar,
@@ -12,6 +14,11 @@ import {
   VolumeX,
   Waves,
 } from 'lucide-react';
+import {
+  CROSS_BOARD_CONFIG,
+  CROSS_ROUND_SECONDS,
+  getShowcaseCrossData,
+} from '../game/cross';
 import { computeTotalPhrases, phraseDurationSec } from '../game/rules';
 import { getTheme } from '../game/themes';
 import {
@@ -21,8 +28,11 @@ import {
   isRandomTrack,
 } from '../game/tracks';
 import {
+  CROSS_BOARD_SIZES,
+  GAME_MODES,
   RANDOM_TRACK_ID,
   type CellCount,
+  type GameMode,
   type GameSettings,
   type MathLevel,
   type Operation,
@@ -31,6 +41,7 @@ import {
   type TrackId,
   type TrackSelection,
 } from '../game/types';
+import { CrossNumberArena, type CrossNumberArenaHandle } from './CrossNumberArena';
 import { HoneycombArena, type HoneycombArenaHandle } from './HoneycombArena';
 import { RoboBee } from './RoboBee';
 import { TitleEmblem } from './TitleEmblem';
@@ -38,6 +49,7 @@ import { TitleEmblem } from './TitleEmblem';
 interface StartScreenProps {
   settings: GameSettings;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
+  onSelectMode: (mode: GameMode) => void;
   onSelectLevel: (level: MathLevel) => void;
   onSelectTrack: (trackId: TrackSelection) => void;
   onStart: () => void;
@@ -74,9 +86,21 @@ const MATH_LEVELS: readonly { id: MathLevel; label: string }[] = [
 
 const CELL_COUNTS: readonly CellCount[] = [3, 5, 7];
 
+const MODE_META: Record<GameMode, { label: string; tagline: string }> = {
+  rhythm: {
+    label: 'Beat Tap',
+    tagline: 'Tap the answer on beat 4 or 5',
+  },
+  cross: {
+    label: 'Cross Link',
+    tagline: 'Link 3 touching tiles — straight or turning',
+  },
+};
+
 export const StartScreen: React.FC<StartScreenProps> = ({
   settings,
   onUpdateSettings,
+  onSelectMode,
   onSelectLevel,
   onSelectTrack,
   onStart,
@@ -97,16 +121,114 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   downloadStatus,
 }) => {
   const hiveRef = useRef<HoneycombArenaHandle | null>(null);
+  const crossShowcaseRef = useRef<CrossNumberArenaHandle | null>(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
   const prevThemeRef = useRef<ThemeId>(theme);
+  const didMountCarouselRef = useRef(false);
+  const programmaticUntilRef = useRef(0);
+  const scrollTimerRef = useRef<number | null>(null);
+  const swipeDragRef = useRef<{ active: boolean; startX: number; startY: number }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+  });
+
   const themeDef = getTheme(theme);
   const ThemeIcon = theme === 'ember' ? Flame : theme === 'aurora' ? MoonStar : Waves;
+  const isCross = settings.mode === 'cross';
+  const modeIndex = GAME_MODES.indexOf(settings.mode);
+  const activeModeMeta = MODE_META[settings.mode];
 
   useEffect(() => {
     if (prevThemeRef.current !== theme) {
       prevThemeRef.current = theme;
       hiveRef.current?.triggerThemePulse();
+      crossShowcaseRef.current?.triggerThemePulse();
     }
   }, [theme]);
+
+  // Keep the horizontal scroll-snap track synced when settings.mode changes externally
+  const scrollToMode = useCallback((mode: GameMode, behavior: ScrollBehavior) => {
+    const el = carouselRef.current;
+    if (!el || el.clientWidth <= 0) return;
+    const targetLeft = GAME_MODES.indexOf(mode) * el.clientWidth;
+    if (Math.abs(el.scrollLeft - targetLeft) < 2) return;
+    programmaticUntilRef.current = performance.now() + (behavior === 'smooth' ? 420 : 80);
+    el.scrollTo({ left: targetLeft, behavior });
+  }, []);
+
+  useEffect(() => {
+    const behavior: ScrollBehavior =
+      !didMountCarouselRef.current || reducedMotion ? 'auto' : 'smooth';
+    didMountCarouselRef.current = true;
+    scrollToMode(settings.mode, behavior);
+  }, [settings.mode, reducedMotion, scrollToMode]);
+
+  // Keep active slide snapped cleanly when the viewport resizes
+  useEffect(() => {
+    const el = carouselRef.current;
+    if (!el) return;
+    const onResize = () => scrollToMode(settings.mode, 'auto');
+    const ro = new ResizeObserver(onResize);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+    };
+  }, [settings.mode, scrollToMode]);
+
+  const handleCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el || el.clientWidth <= 0) return;
+    if (performance.now() < programmaticUntilRef.current) return;
+    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = window.setTimeout(() => {
+      const node = carouselRef.current;
+      if (!node || node.clientWidth <= 0) return;
+      const idx = Math.max(
+        0,
+        Math.min(GAME_MODES.length - 1, Math.round(node.scrollLeft / node.clientWidth))
+      );
+      const nextMode = GAME_MODES[idx];
+      if (nextMode !== settings.mode) {
+        onSelectMode(nextMode);
+      }
+    }, 90);
+  };
+
+  // Allow mouse-drag sideways swiping on desktop in addition to touch/trackpad scroll
+  const handleCarouselPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    swipeDragRef.current = { active: true, startX: e.clientX, startY: e.clientY };
+  };
+
+  const handleCarouselPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = swipeDragRef.current;
+    if (!drag.active) return;
+    drag.active = false;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx < 0 && settings.mode === 'rhythm') {
+        onSelectMode('cross');
+      } else if (dx > 0 && settings.mode === 'cross') {
+        onSelectMode('rhythm');
+      }
+    }
+  };
+
+  const showcaseCross = useMemo(
+    () => getShowcaseCrossData(settings.operation),
+    [settings.operation]
+  );
+  const showcaseCrossLines = useMemo(
+    () => [
+      { indices: showcaseCross.primaryLine, op: showcaseCross.primaryOp },
+      { indices: showcaseCross.secondaryLine, op: showcaseCross.secondaryOp },
+    ],
+    [showcaseCross]
+  );
+  const emptySolved = useMemo(() => [], []);
 
   const levelTracks = getTracksForLevel(settings.mathLevel);
   const selectedTrack = isRandomTrack(settings.trackId)
@@ -124,14 +246,17 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const totalPhrases = selectedTrack
     ? computeTotalPhrases(selectedTrack.defaultBpm, 60)
     : maxPhrases;
-  const roundSec = selectedTrack
-    ? Math.round(totalPhrases * phraseDurationSec(selectedTrack.defaultBpm))
-    : 60;
+  const roundSec = isCross
+    ? CROSS_ROUND_SECONDS
+    : selectedTrack
+      ? Math.round(totalPhrases * phraseDurationSec(selectedTrack.defaultBpm))
+      : 60;
   const questionsLabel = selectedTrack
     ? `${totalPhrases} questions`
     : minPhrases === maxPhrases
       ? `${minPhrases} questions`
       : `${minPhrases}–${maxPhrases} questions`;
+  const crossTargetCount = CROSS_BOARD_CONFIG[settings.crossSize].targetCount;
   const showcaseOp =
     settings.operation === 'add'
       ? '+'
@@ -217,53 +342,183 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       </div>
 
       {/* Main asymmetric desktop split / compact portrait mobile stack */}
-      <div className="w-full max-w-[1220px] mx-auto flex-1 flex flex-col lg:flex-row items-center justify-center gap-4 sm:gap-5 lg:gap-12 py-2">
-        {/* Left: Live interactive hex pad + companion */}
+      <div className="w-full max-w-[1220px] mx-auto flex-1 flex flex-col lg:flex-row items-center justify-center gap-3 sm:gap-5 lg:gap-12 py-1 lg:py-2">
+        {/* Left: Sideways-scrollable interactive game mode carousel */}
         <section
-          aria-label="Live tile preview"
-          className="relative w-full lg:w-[52%] flex flex-col items-center justify-center"
+          aria-label="Game mode preview"
+          className="relative w-full lg:w-[52%] flex flex-col items-center justify-center gap-2"
         >
-          <div className="relative w-full max-w-[300px] h-[238px] sm:max-w-[360px] sm:h-[290px] lg:max-w-[500px] lg:h-[520px] flex items-center justify-center">
-            <HoneycombArena
-              ref={hiveRef}
-              cellCount={settings.cellCount}
-              choices={null}
-              includeQuestionSlots
-              questionSlots={['?', showcaseOp, '?']}
-              questionMode="showcase"
-              isAnswerWindow={false}
-              outcome="pending"
-              tappedIndex={null}
-              revealCorrectIndex={null}
-              theme={theme}
-              interactiveMode="showcase"
-              reducedMotion={reducedMotion}
-              getBeatPulse={getBeatPulse}
-              getBeatFloat={getBeatFloat}
-              onCellTap={handleCellTap}
-              className="w-full h-full"
-            />
-            <div className="absolute -top-2 -right-1 sm:right-0 lg:top-2 lg:right-2 pointer-events-none">
-              <RoboBee
-                mood={previewTrackId ? 'happy' : 'idle'}
-                streak={previewTrackId ? 3 : 0}
-                size={54}
-                theme={theme}
-                className="lg:scale-120 origin-center"
-              />
+          <div className="relative w-full max-w-[360px] sm:max-w-[420px] lg:max-w-[560px] flex items-center">
+            <button
+              type="button"
+              data-testid="mode-prev-btn"
+              onClick={() => onSelectMode('rhythm')}
+              disabled={modeIndex === 0}
+              aria-label="Previous game mode: Beat Tap"
+              className={`absolute left-0 z-20 w-9 h-9 sm:w-10 sm:h-10 rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 ${
+                modeIndex === 0
+                  ? 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-subtle)] opacity-35 cursor-default'
+                  : 'bg-[var(--bg-btn)] border-[var(--border-btn)] text-[var(--text-primary)] hover:border-[var(--border-btn-hover)]'
+              }`}
+            >
+              <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+            </button>
+
+            <div
+              ref={carouselRef}
+              data-testid="mode-carousel"
+              data-mode={settings.mode}
+              onScroll={handleCarouselScroll}
+              onPointerDown={handleCarouselPointerDown}
+              onPointerUp={handleCarouselPointerUp}
+              onPointerCancel={() => {
+                swipeDragRef.current.active = false;
+              }}
+              aria-roledescription="carousel"
+              aria-label="Swipe sideways to choose a game mode"
+              className="w-full overflow-x-auto snap-x snap-mandatory no-scrollbar flex items-stretch select-none"
+            >
+              {/* Slide 1: Beat Tap (rhythm mode) */}
+              <div
+                data-testid="mode-slide-rhythm"
+                className="w-full shrink-0 snap-center snap-always flex items-center justify-center px-8 sm:px-10"
+              >
+                <div className="relative w-full max-w-[270px] h-[206px] sm:max-w-[340px] sm:h-[268px] lg:max-w-[460px] lg:h-[468px] flex items-center justify-center">
+                  <HoneycombArena
+                    ref={hiveRef}
+                    cellCount={settings.cellCount}
+                    choices={null}
+                    includeQuestionSlots
+                    questionSlots={['?', showcaseOp, '?']}
+                    questionMode="showcase"
+                    isAnswerWindow={false}
+                    outcome="pending"
+                    tappedIndex={null}
+                    revealCorrectIndex={null}
+                    theme={theme}
+                    interactiveMode="showcase"
+                    paused={isCross}
+                    reducedMotion={reducedMotion}
+                    getBeatPulse={getBeatPulse}
+                    getBeatFloat={getBeatFloat}
+                    onCellTap={handleCellTap}
+                    className="w-full h-full"
+                  />
+                  <div className="absolute -top-1 -right-1 sm:right-0 lg:top-2 lg:right-2 pointer-events-none">
+                    <RoboBee
+                      mood={previewTrackId ? 'happy' : 'idle'}
+                      streak={previewTrackId ? 3 : 0}
+                      size={48}
+                      theme={theme}
+                      className="lg:scale-120 origin-center"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Slide 2: Cross Link (drag cross-number puzzle mode) */}
+              <div
+                data-testid="mode-slide-cross"
+                className="w-full shrink-0 snap-center snap-always flex items-center justify-center px-8 sm:px-10"
+              >
+                <div className="relative w-full max-w-[280px] h-[206px] sm:max-w-[350px] sm:h-[268px] lg:max-w-[470px] lg:h-[468px] flex items-center justify-center">
+                  <CrossNumberArena
+                    ref={crossShowcaseRef}
+                    boardId={0}
+                    size={10}
+                    values={showcaseCross.values}
+                    operation={settings.operation}
+                    solvedLines={emptySolved}
+                    targetCount={2}
+                    streak={2}
+                    theme={theme}
+                    interactiveMode="showcase"
+                    showcaseLines={showcaseCrossLines}
+                    paused={!isCross}
+                    reducedMotion={reducedMotion}
+                    getBeatPulse={getBeatPulse}
+                    className="w-full h-full"
+                  />
+                  <div className="absolute -top-1 -right-1 sm:right-0 lg:top-2 lg:right-2 pointer-events-none">
+                    <RoboBee
+                      mood="happy"
+                      streak={previewTrackId ? 4 : 2}
+                      size={48}
+                      theme={theme}
+                      className="lg:scale-120 origin-center"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
+
+            <button
+              type="button"
+              data-testid="mode-next-btn"
+              onClick={() => onSelectMode('cross')}
+              disabled={modeIndex === GAME_MODES.length - 1}
+              aria-label="Next game mode: Cross Link"
+              className={`absolute right-0 z-20 w-9 h-9 sm:w-10 sm:h-10 rounded-xl border inline-flex items-center justify-center transition-colors shrink-0 ${
+                modeIndex === GAME_MODES.length - 1
+                  ? 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-subtle)] opacity-35 cursor-default'
+                  : 'bg-[var(--bg-btn)] border-[var(--border-btn)] text-[var(--text-primary)] hover:border-[var(--border-btn-hover)]'
+              }`}
+            >
+              <ChevronRight className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Interactive mode selector tabs synced with the sideways scroll track */}
+          <div className="flex flex-col items-center gap-0.5">
+            <div role="tablist" aria-label="Game mode" className="flex items-center gap-6">
+              {GAME_MODES.map((m) => {
+                const active = settings.mode === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    role="tab"
+                    data-testid={`mode-tab-${m}`}
+                    aria-selected={active}
+                    onClick={() => onSelectMode(m)}
+                    className={`relative pb-1.5 font-arcade text-sm sm:text-base font-extrabold tracking-wide transition-colors whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-subtle)] hover:text-[var(--text-soft)]'
+                    }`}
+                  >
+                    {MODE_META[m].label}
+                    <span
+                      aria-hidden="true"
+                      className={`absolute left-0 right-0 bottom-0 h-[3px] rounded-full transition-opacity ${
+                        active ? 'bg-[var(--accent-secondary)] opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <p className="lg:hidden text-xs text-[var(--text-muted)]">
+              {activeModeMeta.tagline} · Swipe to switch
+            </p>
+            <p className="hidden lg:block text-xs text-[var(--text-subtle)]">
+              Scroll sideways or use arrows to switch mode
+            </p>
           </div>
         </section>
 
         {/* Right: Streamlined 3-row setup console & Play CTA */}
         <section
           aria-label="Game setup"
-          className="w-full max-w-[420px] lg:w-[44%] flex flex-col gap-3.5 sm:gap-4"
+          className="w-full max-w-[420px] lg:w-[44%] flex flex-col gap-3 sm:gap-4"
         >
           <div className="hidden lg:flex flex-col gap-1.5 pb-1">
             <TitleEmblem theme={theme} />
-            <p className="text-[15px] text-[var(--text-muted)] pl-0.5">
-              Tap the answer on beat 4 or 5
+            <p
+              data-testid="mode-tagline"
+              className="text-[15px] text-[var(--text-muted)] pl-0.5"
+            >
+              {activeModeMeta.label} · {activeModeMeta.tagline}
             </p>
           </div>
 
@@ -299,7 +554,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
           </div>
 
-          {/* Row 2: Level & Tiles side-by-side */}
+          {/* Row 2: Level & Tiles/Board side-by-side */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-semibold text-[var(--text-muted)]">Level</span>
@@ -330,34 +585,65 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-semibold text-[var(--text-muted)]">Tiles</span>
-              <div
-                role="group"
-                aria-label="Tiles"
-                className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-              >
-                {CELL_COUNTS.map((count) => {
-                  const active = settings.cellCount === count;
-                  return (
-                    <button
-                      key={count}
-                      type="button"
-                      aria-label={`${count} tiles`}
-                      aria-pressed={active}
-                      onClick={() => onUpdateSettings({ cellCount: count })}
-                      className={`h-10 rounded-lg font-arcade text-sm font-extrabold transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-[var(--bg-surface-active)] text-[var(--text-on-active)] border border-[var(--border-active)]'
-                          : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] border border-transparent'
-                      }`}
-                    >
-                      {count}
-                    </button>
-                  );
-                })}
+            {isCross ? (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-[var(--text-muted)]">Board</span>
+                <div
+                  role="group"
+                  aria-label="Board size"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                >
+                  {CROSS_BOARD_SIZES.map((sz) => {
+                    const active = settings.crossSize === sz;
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        aria-label={`${sz} tile board`}
+                        aria-pressed={active}
+                        onClick={() => onUpdateSettings({ crossSize: sz })}
+                        className={`h-10 rounded-lg font-arcade text-sm font-extrabold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--bg-surface-active)] text-[var(--text-on-active)] border border-[var(--border-active)]'
+                            : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] border border-transparent'
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-semibold text-[var(--text-muted)]">Tiles</span>
+                <div
+                  role="group"
+                  aria-label="Tiles"
+                  className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                >
+                  {CELL_COUNTS.map((count) => {
+                    const active = settings.cellCount === count;
+                    return (
+                      <button
+                        key={count}
+                        type="button"
+                        aria-label={`${count} tiles`}
+                        aria-pressed={active}
+                        onClick={() => onUpdateSettings({ cellCount: count })}
+                        className={`h-10 rounded-lg font-arcade text-sm font-extrabold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[var(--bg-surface-active)] text-[var(--text-on-active)] border border-[var(--border-active)]'
+                            : 'text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-primary)] border border-transparent'
+                        }`}
+                      >
+                        {count}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Row 3: Level-matched Track dropdown (defaults to Random) + Preview toggle */}
@@ -453,20 +739,23 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               className="hive-cta w-full h-13 sm:h-14 rounded-xl font-arcade text-xl font-black tracking-wide inline-flex items-center justify-center gap-2.5 whitespace-nowrap"
             >
               <Play className="w-5 h-5 fill-current" aria-hidden="true" />
-              Play {roundSec}s Round
+              {isCross ? `Play ${roundSec}s Puzzle` : `Play ${roundSec}s Round`}
             </button>
 
             <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-[var(--text-muted)] px-0.5">
               {personalBest ? (
                 <span data-testid="personal-best" className="tabular-nums truncate">
-                  Best {personalBest.score} · {personalBest.accuracy}% · Streak{' '}
-                  {personalBest.bestStreak}
+                  {isCross
+                    ? `Best ${personalBest.score} · ${personalBest.correct} solved · Chain ${personalBest.bestStreak}`
+                    : `Best ${personalBest.score} · ${personalBest.accuracy}% · Streak ${personalBest.bestStreak}`}
                 </span>
               ) : (
                 <span data-testid="round-hint" className="truncate">
-                  {settings.mathLevel === 'beginner' && settings.operation === 'add'
-                    ? `Sums to 20 · ${questionsLabel}`
-                    : questionsLabel}
+                  {isCross
+                    ? `e.g. ${showcaseCross.exampleText} · Solve all ${crossTargetCount}`
+                    : settings.mathLevel === 'beginner' && settings.operation === 'add'
+                      ? `Sums to 20 · ${questionsLabel}`
+                      : questionsLabel}
                 </span>
               )}
 
@@ -492,7 +781,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
       {/* Single flat bottom control hint */}
       <p className="hidden lg:block w-full text-center text-xs text-[var(--text-subtle)] pb-1">
-        Enter Play · Keys 1–7 Answer · T Theme · M Mute · P Pause
+        {isCross
+          ? 'Enter Play · ←/→ Mode · Drag 3 tiles · H Hint · T Theme · M Mute · P Pause'
+          : 'Enter Play · ←/→ Mode · Keys 1–7 Answer · T Theme · M Mute · P Pause'}
       </p>
     </main>
   );

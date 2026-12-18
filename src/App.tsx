@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CrossHud } from './components/CrossHud';
+import { CrossNumberArena, type CrossNumberArenaHandle } from './components/CrossNumberArena';
 import { HoneycombArena, type HoneycombArenaHandle } from './components/HoneycombArena';
 import { PauseModal, ResultsModal } from './components/Overlays';
 import { PlayHud } from './components/PlayHud';
 import { SpaceBackdrop } from './components/SpaceBackdrop';
 import { StartScreen } from './components/StartScreen';
 import { BeatHiveAudioEngine, type ScheduledRoundTiming } from './game/audio';
-import { canonicalQuestionKey, generateQuestion } from './game/questions';
+import {
+  CROSS_BOARD_CLEAR_BONUS,
+  CROSS_ROUND_SECONDS,
+  canonicalCrossLineKey,
+  computeCrossPoints,
+  countRemainingCrossLinks,
+  evaluateCrossEquation,
+  findSharedCrossTiles,
+  generateCrossBoard,
+  getShowcaseCrossData,
+  pickHintLine,
+  type CrossBoard,
+  type CrossSolvedLine,
+} from './game/cross';
+import { canonicalQuestionKey, generateQuestion, operationSymbol } from './game/questions';
 import {
   BEATS_PER_PHRASE,
   COUNTIN_BEATS,
@@ -35,8 +51,10 @@ import {
   resolveTrackForRound,
 } from './game/tracks';
 import {
+  GAME_MODES,
   RANDOM_TRACK_ID,
   type BeeMood,
+  type GameMode,
   type GameSettings,
   type GameState,
   type MathLevel,
@@ -80,10 +98,38 @@ function readAutoStartFlag(): boolean {
   }
 }
 
+function readOptionalModeOverride(): GameMode | null {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('mode');
+    if (raw && (GAME_MODES as readonly string[]).includes(raw)) {
+      return raw as GameMode;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function readOptionalSecondsOverride(): number | null {
+  try {
+    const raw = new URLSearchParams(window.location.search).get('seconds');
+    if (!raw) return null;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 3 && n <= 300) return n;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 const RECENT_HISTORY_LIMIT = 14;
 
 export default function App() {
   const initialPrefs = useMemo(() => loadPreferences(), []);
+  const initialSettings = useMemo<GameSettings>(() => {
+    const modeOverride = readOptionalModeOverride();
+    return modeOverride ? { ...initialPrefs.settings, mode: modeOverride } : initialPrefs.settings;
+  }, [initialPrefs]);
   const isStandalone = useMemo(
     () =>
       typeof window !== 'undefined' &&
@@ -92,13 +138,14 @@ export default function App() {
   );
 
   const [gameState, setGameState] = useState<GameState>('title');
-  const [settings, setSettings] = useState<GameSettings>(initialPrefs.settings);
+  const [settings, setSettings] = useState<GameSettings>(initialSettings);
+  const [activeMode, setActiveMode] = useState<GameMode>(initialSettings.mode);
   const [muted, setMuted] = useState<boolean>(initialPrefs.muted);
   const [reducedMotion, setReducedMotion] = useState<boolean>(initialPrefs.reducedMotion);
   const [theme, setTheme] = useState<ThemeId>(initialPrefs.theme);
   const [previewTrackId, setPreviewTrackId] = useState<TrackId | null>(null);
   const [personalBest, setPersonalBest] = useState<PersonalBestRecord | null>(() =>
-    getPersonalBest(initialPrefs.settings)
+    getPersonalBest(initialSettings)
   );
   const [downloadStatus, setDownloadStatus] = useState<'idle' | 'saving' | 'error'>('idle');
 
@@ -119,6 +166,17 @@ export default function App() {
   const [feedback, setFeedback] = useState<TapFeedback | null>(null);
   const [beeMood, setBeeMood] = useState<BeeMood>('idle');
   const [summary, setSummary] = useState<RoundSummary | null>(null);
+
+  // Cross Link puzzle UI state (updated only on discrete drag/commit/board edges)
+  const [crossBoard, setCrossBoard] = useState<CrossBoard | null>(null);
+  const [crossBoardNumber, setCrossBoardNumber] = useState<number>(1);
+  const [crossBoardsCleared, setCrossBoardsCleared] = useState<number>(0);
+  const [crossSolvedLines, setCrossSolvedLines] = useState<CrossSolvedLine[]>([]);
+  const [crossSolvedTiles, setCrossSolvedTiles] = useState<number>(0);
+  const [crossRemainingLinks, setCrossRemainingLinks] = useState<number>(0);
+  const [crossSelection, setCrossSelection] = useState<number[]>([]);
+  const [crossHintPath, setCrossHintPath] = useState<readonly [number, number, number] | null>(null);
+  const [crossTransitioning, setCrossTransitioning] = useState<boolean>(false);
   const [activeTrackInfo, setActiveTrackInfo] = useState<{
     id: TrackId;
     name: string;
@@ -143,22 +201,56 @@ export default function App() {
     audioRef.current.setMuted(initialPrefs.muted);
   }
   const playHiveRef = useRef<HoneycombArenaHandle | null>(null);
+  const crossHiveRef = useRef<CrossNumberArenaHandle | null>(null);
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
   const settingsRef = useRef<GameSettings>(settings);
   settingsRef.current = settings;
   const themeRef = useRef<ThemeId>(theme);
   themeRef.current = theme;
+  const reducedMotionRef = useRef<boolean>(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
   const previewTrackRef = useRef<TrackId | null>(previewTrackId);
   previewTrackRef.current = previewTrackId;
+  const didMountThemeRef = useRef<boolean>(false);
 
   const recentCanonHistoryRef = useRef<string[]>([]);
   const lastRandomTrackRef = useRef<TrackId | null>(null);
   const lastPreviewTrackRef = useRef<TrackId | null>(null);
 
-  const initialResolvedTrack = isRandomTrack(initialPrefs.settings.trackId)
-    ? getDefaultTrackForLevel(initialPrefs.settings.mathLevel)
-    : getTrack(initialPrefs.settings.trackId);
+  const crossRef = useRef<{
+    remainingSec: number;
+    endAudioSec: number;
+    board: CrossBoard | null;
+    solvedLines: CrossSolvedLine[];
+    solvedKeys: Set<string>;
+    solvedCells: Set<number>;
+    hiveLit: boolean;
+    boardNumber: number;
+    boardsCleared: number;
+    solveSeq: number;
+    dealTimerId: number | null;
+    pendingGameEnd: boolean;
+    lastBoardSig: string | undefined;
+  }>({
+    remainingSec: CROSS_ROUND_SECONDS,
+    endAudioSec: 0,
+    board: null,
+    solvedLines: [],
+    solvedKeys: new Set(),
+    solvedCells: new Set(),
+    hiveLit: false,
+    boardNumber: 1,
+    boardsCleared: 0,
+    solveSeq: 0,
+    dealTimerId: null,
+    pendingGameEnd: false,
+    lastBoardSig: undefined,
+  });
+
+  const initialResolvedTrack = isRandomTrack(initialSettings.trackId)
+    ? getDefaultTrackForLevel(initialSettings.mathLevel)
+    : getTrack(initialSettings.trackId);
 
   const roundRef = useRef<{
     timing: ScheduledRoundTiming | null;
@@ -195,9 +287,11 @@ export default function App() {
     feedbackSeq: 0,
     bpm: initialResolvedTrack.defaultBpm,
     roundSettings: {
-      operation: initialPrefs.settings.operation,
-      mathLevel: initialPrefs.settings.mathLevel,
-      cellCount: initialPrefs.settings.cellCount,
+      mode: initialSettings.mode,
+      operation: initialSettings.operation,
+      mathLevel: initialSettings.mathLevel,
+      cellCount: initialSettings.cellCount,
+      crossSize: initialSettings.crossSize,
       trackId: initialResolvedTrack.id,
       bpm: initialResolvedTrack.defaultBpm,
     },
@@ -246,6 +340,11 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    if (didMountThemeRef.current) {
+      crossHiveRef.current?.triggerThemePulse();
+    } else {
+      didMountThemeRef.current = true;
+    }
   }, [theme]);
 
   // Persist user preferences & refresh personal best for current configuration
@@ -254,15 +353,28 @@ export default function App() {
     setPersonalBest(getPersonalBest(settings));
   }, [muted, reducedMotion, theme, settings]);
 
-  // Cleanup audio on unmount
+  const clearCrossDealTimer = useCallback(() => {
+    const cr = crossRef.current;
+    if (cr.dealTimerId !== null) {
+      window.clearTimeout(cr.dealTimerId);
+      cr.dealTimerId = null;
+    }
+  }, []);
+
+  // Cleanup audio and pending timers on unmount
   useEffect(() => {
     return () => {
+      clearCrossDealTimer();
       audioRef.current?.stop();
     };
-  }, []);
+  }, [clearCrossDealTimer]);
 
   const updateSettings = useCallback((patch: Partial<GameSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleSelectMode = useCallback((mode: GameMode) => {
+    setSettings((prev) => (prev.mode === mode ? prev : { ...prev, mode }));
   }, []);
 
   const handleSelectLevel = useCallback((mathLevel: MathLevel) => {
@@ -345,14 +457,61 @@ export default function App() {
     setTheme((prev) => getNextThemeId(prev));
   }, []);
 
-  const finishRound = useCallback(() => {
-    const rd = roundRef.current;
-    const audio = audioRef.current!;
-    audio.stop();
-    audio.playFanfare();
+  const dealFreshCrossBoard = useCallback(
+    (boardNumber: number, activeSettings: ResolvedRoundSettings) => {
+      const cr = crossRef.current;
+      const nextBoard = generateCrossBoard({
+        id: boardNumber,
+        size: activeSettings.crossSize,
+        operation: activeSettings.operation,
+        mathLevel: activeSettings.mathLevel,
+        previousSignature: cr.lastBoardSig,
+      });
+      cr.board = nextBoard;
+      cr.lastBoardSig = nextBoard.values.join(',');
+      cr.boardNumber = boardNumber;
+      cr.solvedLines = [];
+      cr.solvedKeys = new Set();
+      cr.solvedCells = new Set();
+      cr.hiveLit = false;
+      cr.pendingGameEnd = false;
+      setCrossBoard(nextBoard);
+      setCrossBoardNumber(boardNumber);
+      setCrossSolvedLines([]);
+      setCrossSolvedTiles(0);
+      setCrossRemainingLinks(countRemainingCrossLinks(nextBoard, cr.solvedKeys));
+      setCrossSelection([]);
+      setCrossHintPath(null);
+      setCrossTransitioning(false);
+      crossHiveRef.current?.clearSelection();
+      window.requestAnimationFrame(() => {
+        crossHiveRef.current?.triggerBoardDeal();
+      });
+    },
+    []
+  );
 
-    const prevBest = getPersonalBest(rd.roundSettings);
-    const computed = summarizeRound(rd.stats, rd.totalPhrases, rd.roundSettings, prevBest);
+  const finishRound = useCallback(
+    (reason: 'time' | 'no-moves' = 'time') => {
+      const rd = roundRef.current;
+      const audio = audioRef.current!;
+      clearCrossDealTimer();
+      crossRef.current.pendingGameEnd = false;
+      setCrossTransitioning(false);
+      setCrossSelection([]);
+      setCrossHintPath(null);
+      crossHiveRef.current?.clearSelection();
+      audio.stop();
+      audio.playFanfare();
+
+      const isCross = rd.roundSettings.mode === 'cross';
+      const prevBest = getPersonalBest(rd.roundSettings);
+      const totalCount = isCross ? rd.stats.correct + rd.stats.wrong : rd.totalPhrases;
+      const computed = summarizeRound(rd.stats, totalCount, rd.roundSettings, prevBest);
+      if (isCross) {
+        computed.boardsCleared = crossRef.current.boardsCleared;
+        computed.endedNoMoves = reason === 'no-moves';
+      }
     const { isNewConfigBest } = recordRoundBest(rd.roundSettings, {
       score: computed.score,
       accuracy: computed.accuracy,
@@ -367,104 +526,172 @@ export default function App() {
     setPhase('idle');
     setCurrentBeat(0);
     setGameState('gameover');
-    document.body.dataset.state = 'gameover';
-  }, []);
+      document.body.dataset.state = 'gameover';
+    },
+    [clearCrossDealTimer]
+  );
 
-  const launchRound = useCallback((options?: { startPhraseIndex?: number; unlockAudio?: boolean; resume?: boolean }) => {
-    const audio = audioRef.current!;
-    const rd = roundRef.current;
-    const isResume = Boolean(options?.resume);
-    let activeSettings: ResolvedRoundSettings;
-    if (isResume) {
-      activeSettings = rd.roundSettings;
-    } else {
-      const cur = settingsRef.current;
-      const { track, wasRandom } = resolveTrackForRound(cur.mathLevel, cur.trackId, {
-        excludeTrackId: isRandomTrack(cur.trackId) ? lastRandomTrackRef.current : null,
-      });
-      if (wasRandom) {
-        lastRandomTrackRef.current = track.id;
+  const launchRound = useCallback(
+    (options?: { startPhraseIndex?: number; unlockAudio?: boolean; resume?: boolean }) => {
+      const audio = audioRef.current!;
+      const rd = roundRef.current;
+      const isResume = Boolean(options?.resume);
+      let activeSettings: ResolvedRoundSettings;
+      if (isResume) {
+        activeSettings = rd.roundSettings;
+      } else {
+        const cur = settingsRef.current;
+        const { track, wasRandom } = resolveTrackForRound(cur.mathLevel, cur.trackId, {
+          excludeTrackId: isRandomTrack(cur.trackId) ? lastRandomTrackRef.current : null,
+        });
+        if (wasRandom) {
+          lastRandomTrackRef.current = track.id;
+        }
+        activeSettings = {
+          mode: cur.mode,
+          operation: cur.operation,
+          mathLevel: cur.mathLevel,
+          cellCount: cur.cellCount,
+          crossSize: cur.crossSize,
+          trackId: track.id,
+          bpm: track.defaultBpm,
+        };
+        setActiveTrackInfo({
+          id: track.id,
+          name: track.name,
+          bpm: track.defaultBpm,
+          wasRandom,
+        });
       }
-      activeSettings = {
-        operation: cur.operation,
-        mathLevel: cur.mathLevel,
-        cellCount: cur.cellCount,
-        trackId: track.id,
-        bpm: track.defaultBpm,
-      };
-      setActiveTrackInfo({
-        id: track.id,
-        name: track.name,
-        bpm: track.defaultBpm,
-        wasRandom,
+
+      clearCrossDealTimer();
+      setPreviewTrackId(null);
+
+      if (activeSettings.mode === 'cross') {
+        const cr = crossRef.current;
+        setActiveMode('cross');
+        if (!isResume) {
+          rd.stats = createInitialStats();
+          rd.roundSettings = activeSettings;
+          rd.bpm = activeSettings.bpm;
+          cr.boardsCleared = 0;
+          cr.solveSeq = 0;
+          cr.remainingSec = readOptionalSecondsOverride() ?? CROSS_ROUND_SECONDS;
+          setStats(rd.stats);
+          setCrossBoardsCleared(0);
+          setSummary(null);
+          dealFreshCrossBoard(1, activeSettings);
+        } else if (cr.pendingGameEnd) {
+          finishRound('no-moves');
+          return;
+        } else if (!cr.board) {
+          dealFreshCrossBoard(cr.boardNumber, activeSettings);
+        } else {
+          setCrossSelection([]);
+          setCrossTransitioning(false);
+          crossHiveRef.current?.clearSelection();
+        }
+
+        const timing = audio.startRound({
+          trackId: activeSettings.trackId,
+          bpm: activeSettings.bpm,
+          totalPhrases: 99999,
+          unlockAudio: options?.unlockAudio !== false,
+          skipCountIn: true,
+        });
+        rd.timing = timing;
+        rd.inCountIn = false;
+        cr.endAudioSec = audio.getNowSec() + cr.remainingSec;
+        rd.lastCeilSec = Math.ceil(cr.remainingSec);
+
+        setPhase('phrase');
+        setFeedback(null);
+        setSecondsLeft(rd.lastCeilSec);
+        setBeeMood(rd.stats.streak >= 6 ? 'super' : rd.stats.streak >= 3 ? 'streak' : 'idle');
+
+        document.body.dataset.state = 'playing';
+        setGameState('playing');
+        return;
+      }
+
+      setActiveMode('rhythm');
+      const override = readOptionalPhraseOverride();
+      const total = isResume
+        ? rd.totalPhrases
+        : override ?? computeTotalPhrases(activeSettings.bpm, 60);
+      const startIdx = isResume ? Math.max(0, options?.startPhraseIndex ?? rd.resumePhraseIndex) : 0;
+
+      if (isResume && startIdx >= total) {
+        finishRound();
+        return;
+      }
+
+      if (!isResume) {
+        rd.deck = new Array(total);
+        rd.usedCanonKeys = new Set();
+        rd.lastQuestionKey = undefined;
+        rd.lastQuestionOp = undefined;
+        rd.totalPhrases = total;
+        rd.stats = createInitialStats();
+        rd.committed = new Set();
+        rd.roundSettings = activeSettings;
+        rd.bpm = activeSettings.bpm;
+        setStats(rd.stats);
+        setTotalPhrases(total);
+        setSummary(null);
+        playHiveRef.current?.resetChain();
+      }
+
+      const timing = audio.startRound({
+        trackId: activeSettings.trackId,
+        bpm: activeSettings.bpm,
+        totalPhrases: total,
+        startPhraseIndex: startIdx,
+        unlockAudio: options?.unlockAudio !== false,
       });
-    }
-    const override = readOptionalPhraseOverride();
-    const total = isResume
-      ? rd.totalPhrases
-      : override ?? computeTotalPhrases(activeSettings.bpm, 60);
-    const startIdx = isResume ? Math.max(0, options?.startPhraseIndex ?? rd.resumePhraseIndex) : 0;
 
-    if (isResume && startIdx >= total) {
-      finishRound();
-      return;
-    }
+      rd.timing = timing;
+      rd.activePhraseIndex = -1;
+      rd.lastBeat = -1;
+      rd.lastCountInBeat = 0;
+      rd.inCountIn = true;
+      const remainingSec = (total - startIdx) * BEATS_PER_PHRASE * beatDurationSec(activeSettings.bpm);
+      rd.lastCeilSec = Math.ceil(remainingSec);
 
-    setPreviewTrackId(null);
-    if (!isResume) {
-      rd.deck = new Array(total);
-      rd.usedCanonKeys = new Set();
-      rd.lastQuestionKey = undefined;
-      rd.lastQuestionOp = undefined;
-      rd.totalPhrases = total;
-      rd.stats = createInitialStats();
-      rd.committed = new Set();
-      rd.roundSettings = activeSettings;
-      rd.bpm = activeSettings.bpm;
-      setStats(rd.stats);
-      setTotalPhrases(total);
-      setSummary(null);
-      playHiveRef.current?.resetChain();
-    }
+      setPhraseIndex(startIdx);
+      setQuestion(isResume ? (rd.deck[startIdx] ?? null) : null);
+      setPhase('countin');
+      setCountInBeat(0);
+      setCurrentBeat(0);
+      setPhraseOutcome('pending');
+      setTappedIndex(null);
+      setRevealCorrectIndex(null);
+      setFeedback(null);
+      setSecondsLeft(rd.lastCeilSec);
+      setBeeMood(rd.stats.streak >= 6 ? 'super' : rd.stats.streak >= 3 ? 'streak' : 'idle');
 
-    const timing = audio.startRound({
-      trackId: activeSettings.trackId,
-      bpm: activeSettings.bpm,
-      totalPhrases: total,
-      startPhraseIndex: startIdx,
-      unlockAudio: options?.unlockAudio !== false,
-    });
-
-    rd.timing = timing;
-    rd.activePhraseIndex = -1;
-    rd.lastBeat = -1;
-    rd.lastCountInBeat = 0;
-    rd.inCountIn = true;
-    const remainingSec = (total - startIdx) * BEATS_PER_PHRASE * beatDurationSec(activeSettings.bpm);
-    rd.lastCeilSec = Math.ceil(remainingSec);
-
-    setPhraseIndex(startIdx);
-    setQuestion(isResume ? (rd.deck[startIdx] ?? null) : null);
-    setPhase('countin');
-    setCountInBeat(0);
-    setCurrentBeat(0);
-    setPhraseOutcome('pending');
-    setTappedIndex(null);
-    setRevealCorrectIndex(null);
-    setFeedback(null);
-    setSecondsLeft(rd.lastCeilSec);
-    setBeeMood(rd.stats.streak >= 6 ? 'super' : rd.stats.streak >= 3 ? 'streak' : 'idle');
-
-    // Immediate state transition (t = 0ms)
-    document.body.dataset.state = 'playing';
-    setGameState('playing');
-  }, [finishRound]);
+      // Immediate state transition (t = 0ms)
+      document.body.dataset.state = 'playing';
+      setGameState('playing');
+    },
+    [clearCrossDealTimer, dealFreshCrossBoard, finishRound]
+  );
 
   const pauseGame = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     const rd = roundRef.current;
-    // Save where to resume: if current phrase is already answered, resume on next phrase
-    if (rd.inCountIn || rd.activePhraseIndex < 0) {
+    if (rd.roundSettings.mode === 'cross') {
+      const cr = crossRef.current;
+      if (cr.pendingGameEnd) {
+        finishRound('no-moves');
+        return;
+      }
+      cr.remainingSec = Math.max(0.2, cr.endAudioSec - audioRef.current!.getNowSec());
+      clearCrossDealTimer();
+      setCrossSelection([]);
+      crossHiveRef.current?.clearSelection();
+    } else if (rd.inCountIn || rd.activePhraseIndex < 0) {
+      // Save where to resume: if current phrase is already answered, resume on next phrase
       rd.resumePhraseIndex = Math.max(0, rd.timing?.startPhraseIndex ?? 0);
     } else if (rd.committed.has(rd.activePhraseIndex)) {
       rd.resumePhraseIndex = rd.activePhraseIndex + 1;
@@ -475,7 +702,7 @@ export default function App() {
     audioRef.current?.suspend();
     document.body.dataset.state = 'paused';
     setGameState('paused');
-  }, []);
+  }, [clearCrossDealTimer, finishRound]);
 
   const resumeGame = useCallback(() => {
     if (gameStateRef.current !== 'paused') return;
@@ -483,6 +710,12 @@ export default function App() {
   }, [launchRound]);
 
   const returnToTitle = useCallback(() => {
+    clearCrossDealTimer();
+    crossRef.current.pendingGameEnd = false;
+    setCrossTransitioning(false);
+    setCrossSelection([]);
+    setCrossHintPath(null);
+    crossHiveRef.current?.clearSelection();
     audioRef.current?.stop();
     setPreviewTrackId(null);
     setPhase('idle');
@@ -492,7 +725,7 @@ export default function App() {
     playHiveRef.current?.resetChain();
     document.body.dataset.state = 'title';
     setGameState('title');
-  }, []);
+  }, [clearCrossDealTimer]);
 
   // Optional ?autostart=1 support for direct verification (no audio unlock before gesture)
   useEffect(() => {
@@ -527,6 +760,27 @@ export default function App() {
     const tick = () => {
       if (gameStateRef.current !== 'playing') return;
       const rd = roundRef.current;
+
+      if (rd.roundSettings.mode === 'cross') {
+        const cr = crossRef.current;
+        if (cr.pendingGameEnd) {
+          return;
+        }
+        const now = audio.getNowSec();
+        const rem = Math.max(0, cr.endAudioSec - now);
+        const ceilSec = Math.ceil(rem);
+        if (ceilSec !== rd.lastCeilSec) {
+          rd.lastCeilSec = ceilSec;
+          setSecondsLeft(ceilSec);
+        }
+        if (rem <= 0) {
+          finishRound('time');
+          return;
+        }
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const timing = rd.timing;
       if (!timing) return;
 
@@ -740,7 +994,199 @@ export default function App() {
     }
   }, []);
 
-  // Global keyboard bindings: 1–7 answer, Enter/Space start/replay, P/Esc pause, M mute
+  const handleCrossSelectionChange = useCallback((path: number[]) => {
+    setCrossSelection(path);
+  }, []);
+
+  const handleCrossStepSound = useCallback((stepIndex: number) => {
+    audioRef.current?.unlock();
+    audioRef.current?.playCrossStep(stepIndex);
+  }, []);
+
+  const handleCrossRequestHint = useCallback(() => {
+    if (gameStateRef.current !== 'playing') return;
+    const cr = crossRef.current;
+    if (cr.pendingGameEnd || !cr.board) return;
+    setCrossHintPath((prev) => {
+      if (prev !== null) return null;
+      const line = pickHintLine(cr.board!, cr.solvedLines);
+      return line ? line.indices : null;
+    });
+  }, []);
+
+  const handleCrossCommitLine = useCallback(
+    (indices: readonly [number, number, number]) => {
+      if (gameStateRef.current !== 'playing') return;
+      const rd = roundRef.current;
+      if (rd.roundSettings.mode !== 'cross') return;
+      const cr = crossRef.current;
+      const board = cr.board;
+      if (!board || cr.pendingGameEnd) return;
+
+      const audio = audioRef.current!;
+      audio.unlock();
+      const now = audio.getNowSec();
+      const [i0, i1, i2] = indices;
+      const key = canonicalCrossLineKey(i0, i1, i2);
+
+      if (cr.solvedKeys.has(key)) {
+        audio.playCrossDuplicate();
+        crossHiveRef.current?.triggerCrossDuplicate(indices);
+        rd.feedbackSeq++;
+        setFeedback({
+          id: rd.feedbackSeq,
+          kind: 'info',
+          text: 'Already linked',
+          createdAt: now,
+        });
+        return;
+      }
+
+      const v0 = board.values[i0];
+      const v1 = board.values[i1];
+      const v2 = board.values[i2];
+      const evalRes = evaluateCrossEquation(v0, v1, v2, board.operation);
+
+      if (!evalRes.valid || !evalRes.op || !evalRes.symbol) {
+        audio.playWrongNote();
+        crossHiveRef.current?.triggerCrossWrong(indices);
+        const nextStats: RoundStats = {
+          ...rd.stats,
+          streak: 0,
+          wrong: rd.stats.wrong + 1,
+          totalAnswered: rd.stats.totalAnswered + 1,
+        };
+        rd.stats = nextStats;
+        setStats(nextStats);
+        rd.feedbackSeq++;
+        setFeedback({
+          id: rd.feedbackSeq,
+          kind: 'wrong',
+          text:
+            board.operation === 'mixed'
+              ? `${v0}, ${v1}, ${v2} — not a match`
+              : `${v0} ${operationSymbol(board.operation)} ${v1} ≠ ${v2}`,
+          createdAt: now,
+        });
+        setBeeMood('oops');
+        return;
+      }
+
+      const prevStreak = rd.stats.streak;
+      const nextStreak = prevStreak + 1;
+      const sharedIndices = findSharedCrossTiles(indices, cr.solvedLines);
+      const pts = computeCrossPoints({ streakBefore: prevStreak, sharedCount: sharedIndices.length });
+
+      const newTileCount = 3 - sharedIndices.length;
+      cr.solvedCells.add(i0);
+      cr.solvedCells.add(i1);
+      cr.solvedCells.add(i2);
+      cr.solvedKeys.add(key);
+      const nextSolvedTiles = cr.solvedCells.size;
+      const remainingLinks = countRemainingCrossLinks(board, cr.solvedKeys);
+      const justLitHive = !cr.hiveLit && nextSolvedTiles >= board.size;
+      if (justLitHive) {
+        cr.hiveLit = true;
+        cr.boardsCleared++;
+        setCrossBoardsCleared(cr.boardsCleared);
+      }
+      const isNoMovesLeft = remainingLinks === 0;
+      const isMilestoneSweep = isNoMovesLeft || justLitHive;
+      const boardBonus = justLitHive ? CROSS_BOARD_CLEAR_BONUS : 0;
+      const awarded = pts.total + boardBonus;
+
+      cr.solveSeq++;
+      const entry: CrossSolvedLine = {
+        id: cr.solveSeq,
+        indices,
+        values: [v0, v1, v2],
+        op: evalRes.op,
+        symbol: evalRes.symbol,
+        undirectedKey: key,
+        sharedIndices,
+        solvedAt: now,
+      };
+      const nextSolved = [...cr.solvedLines, entry];
+      cr.solvedLines = nextSolved;
+
+      const nextStats: RoundStats = {
+        ...rd.stats,
+        score: rd.stats.score + awarded,
+        streak: nextStreak,
+        bestStreak: Math.max(rd.stats.bestStreak, nextStreak),
+        correct: rd.stats.correct + 1,
+        totalAnswered: rd.stats.totalAnswered + 1,
+      };
+      rd.stats = nextStats;
+      setStats(nextStats);
+      setCrossSolvedLines(nextSolved);
+      setCrossSolvedTiles(nextSolvedTiles);
+      setCrossRemainingLinks(remainingLinks);
+      setCrossHintPath(null);
+
+      const activeTheme = themeRef.current;
+      const tierUp =
+        getComboTier(nextStreak, activeTheme).tier > getComboTier(prevStreak, activeTheme).tier;
+
+      audio.playCrossComplete(nextStreak, sharedIndices.length > 0, isMilestoneSweep);
+      crossHiveRef.current?.triggerCrossComplete({
+        indices,
+        values: [v0, v1, v2],
+        op: evalRes.op,
+        points: awarded,
+        streak: nextStreak,
+        sharedIndices,
+        isBoardClear: isMilestoneSweep,
+        isAllLinksFound: isNoMovesLeft,
+        boardClearBonus: boardBonus,
+        tierUp,
+      });
+
+      const eqStr = `${v0} ${evalRes.symbol} ${v1} = ${v2}`;
+      const feedbackText = isNoMovesLeft
+        ? `No more links · +${awarded}`
+        : justLitHive
+          ? `All tiles lit! +${awarded} · ${remainingLinks} left`
+          : newTileCount === 0
+            ? `${eqStr} · +${awarded} · ${remainingLinks} left`
+            : sharedIndices.length > 0
+              ? `${eqStr} · +${awarded} · Cross!`
+              : `${eqStr} · +${awarded}`;
+      rd.feedbackSeq++;
+      setFeedback({
+        id: rd.feedbackSeq,
+        kind: 'correct',
+        text: feedbackText,
+        points: awarded,
+        streak: nextStreak,
+        tierUp,
+        createdAt: now,
+      });
+      setBeeMood(
+        isMilestoneSweep
+          ? 'celebrate'
+          : nextStreak >= 6
+            ? 'super'
+            : nextStreak >= 3
+              ? 'streak'
+              : 'happy'
+      );
+
+      if (isNoMovesLeft) {
+        cr.pendingGameEnd = true;
+        setCrossTransitioning(true);
+        clearCrossDealTimer();
+        cr.dealTimerId = window.setTimeout(() => {
+          cr.dealTimerId = null;
+          if (gameStateRef.current !== 'playing') return;
+          finishRound('no-moves');
+        }, reducedMotionRef.current ? 260 : 780);
+      }
+    },
+    [clearCrossDealTimer, finishRound]
+  );
+
+  // Global keyboard bindings: 1–7 answer, arrows mode switch, H hint, Enter/Space start/replay, P/Esc pause, M mute, T theme
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -762,6 +1208,15 @@ export default function App() {
         }
       }
 
+      if (state === 'title' && (key === 'ArrowLeft' || key === 'ArrowRight') && !e.repeat) {
+        const tag = (document.activeElement?.tagName ?? '').toLowerCase();
+        if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
+          e.preventDefault();
+          handleSelectMode(key === 'ArrowLeft' ? 'rhythm' : 'cross');
+          return;
+        }
+      }
+
       if (key === 'Escape' || key === 'p' || key === 'P') {
         if (state === 'playing') {
           e.preventDefault();
@@ -775,7 +1230,19 @@ export default function App() {
         }
       }
 
-      if (state === 'playing' && !e.repeat && key >= '1' && key <= '7') {
+      if (state === 'playing' && roundRef.current.roundSettings.mode === 'cross') {
+        if ((key === 'h' || key === 'H') && !e.repeat) {
+          e.preventDefault();
+          handleCrossRequestHint();
+          return;
+        }
+        if (key === 'Backspace' && !e.repeat) {
+          e.preventDefault();
+          crossHiveRef.current?.clearSelection();
+          setCrossSelection([]);
+          return;
+        }
+      } else if (state === 'playing' && !e.repeat && key >= '1' && key <= '7') {
         const idx = Number(key) - 1;
         if (idx < roundRef.current.roundSettings.cellCount) {
           e.preventDefault();
@@ -799,7 +1266,16 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [cycleTheme, handlePlayCellTap, launchRound, pauseGame, resumeGame, toggleMute]);
+  }, [
+    cycleTheme,
+    handleCrossRequestHint,
+    handlePlayCellTap,
+    handleSelectMode,
+    launchRound,
+    pauseGame,
+    resumeGame,
+    toggleMute,
+  ]);
 
   // Continuous clock accessors for 60fps Canvas2D components (zero React re-renders)
   const getBeatFloat = useCallback((): number => {
@@ -922,6 +1398,7 @@ export default function App() {
         <StartScreen
           settings={settings}
           onUpdateSettings={updateSettings}
+          onSelectMode={handleSelectMode}
           onSelectLevel={handleSelectLevel}
           onSelectTrack={handleSelectTrack}
           onStart={() => launchRound({ unlockAudio: true })}
@@ -941,6 +1418,67 @@ export default function App() {
           onDownloadOffline={handleDownloadOffline}
           downloadStatus={downloadStatus}
         />
+      ) : activeMode === 'cross' && crossBoard ? (
+        <main className="relative z-10 w-full h-[100dvh] flex flex-col justify-between overflow-hidden safe-pb">
+          <CrossHud
+            boardNumber={crossBoardNumber}
+            boardsCleared={crossBoardsCleared}
+            solvedCount={crossSolvedTiles}
+            targetCount={crossBoard.size}
+            remainingLinks={crossRemainingLinks}
+            operation={crossBoard.operation}
+            selectedValues={crossSelection
+              .map((i) => crossBoard.values[i])
+              .filter((v) => v !== undefined)}
+            stats={stats}
+            secondsLeft={secondsLeft}
+            beeMood={beeMood}
+            feedback={feedback}
+            exampleText={getShowcaseCrossData(crossBoard.operation).exampleText}
+            hintActive={crossHintPath !== null}
+            onRequestHint={handleCrossRequestHint}
+            theme={theme}
+            onCycleTheme={cycleTheme}
+            muted={muted}
+            reducedMotion={reducedMotion}
+            onToggleMute={toggleMute}
+            onToggleReducedMotion={toggleReducedMotion}
+            onPause={pauseGame}
+          />
+
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center px-2 sm:px-6 pb-1">
+            <div className="w-full max-w-[560px] h-full max-h-[600px] min-h-[280px] flex items-center justify-center">
+              <CrossNumberArena
+                ref={crossHiveRef}
+                boardId={crossBoard.id}
+                size={crossBoard.size}
+                values={crossBoard.values}
+                operation={crossBoard.operation}
+                solvedLines={crossSolvedLines}
+                targetCount={crossBoard.size}
+                streak={stats.streak}
+                hintPath={crossHintPath}
+                theme={theme}
+                disabled={gameState !== 'playing' || crossTransitioning}
+                paused={gameState === 'paused' || gameState === 'gameover'}
+                interactiveMode="play"
+                reducedMotion={reducedMotion}
+                getBeatPulse={getBeatPulse}
+                onSelectionChange={handleCrossSelectionChange}
+                onStepSound={handleCrossStepSound}
+                onCommitLine={handleCrossCommitLine}
+                className="w-full h-full"
+              />
+            </div>
+          </div>
+
+          <p className="w-full text-center text-[11px] sm:text-xs text-[var(--text-subtle)] pb-1 px-4 select-none">
+            <span className="hidden sm:inline">
+              Drag 3 touching tiles (turns allowed) · Ends when no links remain · H hint · T theme · P pause
+            </span>
+            <span className="sm:hidden">Drag 3 touching tiles · turns allowed</span>
+          </p>
+        </main>
       ) : (
         <main className="relative z-10 w-full h-[100dvh] flex flex-col justify-between overflow-hidden safe-pb">
           <PlayHud
@@ -1016,6 +1554,7 @@ export default function App() {
       {gameState === 'paused' && (
         <PauseModal
           theme={theme}
+          mode={activeMode}
           onResume={resumeGame}
           onRestart={() => launchRound({ unlockAudio: true })}
           onReturnTitle={returnToTitle}

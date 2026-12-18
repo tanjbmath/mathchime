@@ -574,3 +574,13 @@
 .safe-pt {
   padding-top: max(10px, env(safe-area-inset-top));
 }
+
+/* Hide native scrollbar on sideways scroll-snap game mode carousel */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

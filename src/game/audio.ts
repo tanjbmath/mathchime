@@ -279,6 +279,7 @@ export class BeatHiveAudioEngine {
     totalPhrases: number;
     startPhraseIndex?: number;
     unlockAudio?: boolean;
+    skipCountIn?: boolean;
   }): ScheduledRoundTiming {
     this.stop();
     if (params.unlockAudio !== false) {
@@ -289,12 +290,13 @@ export class BeatHiveAudioEngine {
 
     const now = this.getNowSec();
     const beatDur = beatDurationSec(params.bpm);
-    const countInStartSec = now + 0.08;
-    const phraseStartSec = countInStartSec + COUNTIN_BEATS * beatDur;
+    const countInStartSec = now + 0.06;
+    const countInBeats = params.skipCountIn ? 0 : COUNTIN_BEATS;
+    const phraseStartSec = countInStartSec + countInBeats * beatDur;
     const startPhraseIndex = params.startPhraseIndex ?? 0;
 
     this.mode = 'round';
-    this.countInSteps = COUNTIN_BEATS * STEPS_PER_BEAT;
+    this.countInSteps = countInBeats * STEPS_PER_BEAT;
     this.activeCountInStep = 0;
     this.nextStepIndex = 0;
     this.nextStepTimeSec = countInStartSec;
@@ -756,6 +758,110 @@ export class BeatHiveAudioEngine {
     gain.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.26);
+  }
+
+  /**
+   * Soft ascending marimba/chime pluck when linking tile 1, 2, or 3 in Cross Link mode.
+   */
+  public playCrossStep(stepIndex: number): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const offsets = [0, 2, 4];
+    const midi = scale[offsets[Math.max(0, Math.min(2, stepIndex))] % scale.length];
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(midiToFreq(midi), now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /**
+   * Distinct rolled 3-note crystalline chord arpeggio when completing a cross-number line,
+   * with an octave shimmer when crossing an existing line and a cascade on board clear.
+   */
+  public playCrossComplete(streak: number, isCrossing: boolean, isBoardClear: boolean): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const rootIdx = Math.max(0, streak - 1) % scale.length;
+    const notes = [
+      scale[rootIdx],
+      scale[(rootIdx + 2) % scale.length],
+      scale[(rootIdx + 4) % scale.length] + 12,
+    ];
+    if (isCrossing) {
+      notes.push(scale[(rootIdx + 1) % scale.length] + 12);
+    }
+    if (isBoardClear) {
+      notes.push(scale[0] + 24);
+    }
+
+    notes.forEach((midi, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.058;
+      const freq = midiToFreq(midi);
+      const osc = this.ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+
+      const overtone = this.ctx.createOscillator();
+      overtone.type = 'sine';
+      overtone.frequency.setValueAtTime(freq * 1.5, t);
+
+      const dur = idx === notes.length - 1 ? 0.48 : 0.3;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(idx >= 3 ? 0.16 : 0.22, t + 0.007);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      const ovGain = this.ctx.createGain();
+      ovGain.gain.setValueAtTime(0.0001, t);
+      ovGain.gain.linearRampToValueAtTime(0.06, t + 0.005);
+      ovGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+
+      osc.connect(gain);
+      overtone.connect(ovGain);
+      gain.connect(this.sfxGain);
+      ovGain.connect(this.sfxGain);
+      if (this.delayNode) gain.connect(this.delayNode);
+
+      osc.start(t);
+      overtone.start(t);
+      osc.stop(t + dur + 0.02);
+      overtone.stop(t + 0.18);
+    });
+  }
+
+  /**
+   * Neutral tiny double-tap tick when tracing an already-found equation (no penalty).
+   */
+  public playCrossDuplicate(): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    [0, 0.065].forEach((off, i) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + off;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(i === 0 ? 420 : 390, t);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(0.08, t + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.07);
+      osc.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.08);
+    });
   }
 
   public playFanfare(): void {
