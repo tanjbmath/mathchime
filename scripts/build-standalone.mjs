@@ -35,7 +35,7 @@ async function main() {
     write: false,
     format: 'iife',
     platform: 'browser',
-    target: ['es2020', 'safari14', 'chrome90', 'firefox90'],
+    target: 'es2020',
     jsx: 'automatic',
     minify: true,
     sourcemap: false,
