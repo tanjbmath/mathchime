@@ -414,19 +414,27 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
       return s;
     }, [solvedLines]);
 
-    const intersectionCellSet = useMemo(() => {
-      const counts = new Map<number, number>();
-      for (const line of solvedLines) {
-        for (const idx of line.indices) {
-          counts.set(idx, (counts.get(idx) ?? 0) + 1);
-        }
-      }
-      const out = new Set<number>();
-      counts.forEach((c, idx) => {
-        if (c >= 2) out.add(idx);
+    const cellLinkIndices = useMemo(() => {
+      const result: number[][] = Array.from({ length: size }, () => []);
+      const lines = interactiveMode === 'showcase' ? (showcaseLines ?? []) : solvedLines;
+      lines.forEach((line, colorIndex) => {
+        for (const index of line.indices) result[index]?.push(colorIndex);
       });
-      return out;
-    }, [solvedLines]);
+      return result;
+    }, [size, interactiveMode, showcaseLines, solvedLines]);
+    const solvedFacets = useMemo(() => {
+      const palettes = (interactiveMode === 'showcase' ? (showcaseLines ?? []) : solvedLines).map(
+        (_, index): TileFacetPalette => ({
+          bevelTop: crossLinkColor(index, 74),
+          bevelMid: crossLinkColor(index, 51),
+          bevelBot: crossLinkColor(index, 26),
+          faceTop: crossLinkColor(index, 47),
+          faceMid: crossLinkColor(index, 34),
+          faceBot: crossLinkColor(index, 23),
+        })
+      );
+      return palettes;
+    }, [interactiveMode, showcaseLines, solvedLines]);
 
     // Per-cell transient motion arrays (max 24 cells)
     const liftRef = useRef<Float32Array>(new Float32Array(32));
@@ -556,7 +564,8 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
       operation,
       solvedLines,
       solvedCellSet,
-      intersectionCellSet,
+      cellLinkIndices,
+      solvedFacets,
       streak,
       hintPath,
       theme,
@@ -574,7 +583,8 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
       operation,
       solvedLines,
       solvedCellSet,
-      intersectionCellSet,
+      cellLinkIndices,
+      solvedFacets,
       streak,
       hintPath,
       theme,
@@ -1617,8 +1627,6 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
 
         // Determine active selection (at length 2, any unvisited neighbor of sel[1] can complete a turning path)
         const sel = selectedPathRef.current;
-        const showcaseLine0 = st.showcaseLines?.[0];
-        const showcaseLine1 = st.showcaseLines?.[1];
 
         // 4. Beveled hex tiles + bold crisp numerals
         for (let i = 0; i < lay.cells.length; i++) {
@@ -1626,18 +1634,9 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           const val = st.values[i];
           const selPos = sel.indexOf(i);
           const isSelected = selPos >= 0;
-          const isSolved =
-            st.interactiveMode === 'showcase'
-              ? Boolean(
-                  showcaseLine0?.indices.includes(i) || showcaseLine1?.indices.includes(i)
-                )
-              : st.solvedCellSet.has(i);
-          const isIntersection =
-            st.interactiveMode === 'showcase'
-              ? Boolean(
-                  showcaseLine0?.indices.includes(i) && showcaseLine1?.indices.includes(i)
-                )
-              : st.intersectionCellSet.has(i);
+          const memberships = st.cellLinkIndices[i];
+          const isSolved = memberships.length > 0;
+          const isIntersection = memberships.length > 1;
           const isAim =
             st.interactiveMode === 'play' &&
             sel.length === 2 &&
@@ -1648,6 +1647,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           const lift = liftRef.current[i];
           const flash = flashRef.current[i];
           const wrong = wrongRef.current[i];
+          const linkFaceVisible = isSolved && !isSelected && wrong <= 0.15;
           const dup = dupRef.current[i];
 
           // Staggered diagonal wave entrance when a fresh board is dealt
@@ -1677,8 +1677,9 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             meniscus = ar.question.meniscus;
             textStroke = ar.question.textStroke;
           } else if (isSolved) {
-            fac = ar.answer.correct;
-            textStroke = ar.answer.textStrokeCorrect;
+            fac = st.solvedFacets[memberships[0]];
+            meniscus = 'rgba(242, 249, 255, 0.13)';
+            textStroke = '#071925';
           } else if (st.interactiveMode === 'showcase') {
             fac = i % 2 === 0 ? ar.answer.showcaseA : ar.answer.showcaseB;
           } else if (isAim) {
@@ -1703,6 +1704,27 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             `c${i}:${isSelected ? 's' : isSolved ? 'k' : wrong > 0.15 ? 'w' : isAim ? 'a' : 'b'}`
           );
 
+          if (linkFaceVisible && isIntersection) {
+            // Use hard colour boundaries, not blended hues, so every link
+            // is still visible when the tile belongs to several equations.
+            const key = `multi:${i}:${memberships.join(',')}`;
+            let split = faceGradCache.get(key);
+            if (!split) {
+              const reach = cell.radius * 0.8;
+              split = ctx.createLinearGradient(cell.cx - reach, cell.cy - reach * 0.32,
+                cell.cx + reach, cell.cy + reach * 0.32);
+              memberships.forEach((index, sector) => {
+                const color = crossLinkColor(index, 35);
+                split!.addColorStop(sector / memberships.length, color);
+                split!.addColorStop((sector + 1) / memberships.length, color);
+              });
+              faceGradCache.set(key, split);
+            }
+            tracePoly(ctx, innerVerts);
+            ctx.fillStyle = split;
+            ctx.fill();
+          }
+
           // Diagonal sheen flash right after completing a cross
           if (flash > 0.04) {
             tracePoly(ctx, innerVerts);
@@ -1726,7 +1748,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             ctx.strokeStyle = ar.question.strokeActive;
           } else if (isSolved) {
             ctx.lineWidth = isIntersection ? 2.6 : 1.9;
-            ctx.strokeStyle = isIntersection ? '#ffffff' : ar.answer.strokeCorrect;
+            ctx.strokeStyle = isIntersection ? '#d9e7ef' : crossLinkColor(memberships[0], 70);
           } else if (isAim) {
             ctx.lineWidth = 1.9;
             ctx.setLineDash([5, 4]);
@@ -1752,7 +1774,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             ctx.save();
             ctx.translate(cell.cx, gy);
             ctx.rotate(Math.PI / 4);
-            ctx.fillStyle = isIntersection ? '#ffffff' : ar.answer.checkStroke;
+            ctx.fillStyle = isIntersection ? '#ffffff' : crossLinkColor(memberships[0], 78);
             ctx.fillRect(-gr, -gr, gr * 2, gr * 2);
             ctx.restore();
           }
@@ -1772,62 +1794,68 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           ctx.restore();
         }
 
-        // Solved chains stay coloured. Offset stripes on shared edges so later
-        // links don't paint over earlier ones; keep the numerals clear at each center.
-        const solved = st.interactiveMode === 'showcase'
-          ? (st.showcaseLines ?? [])
-          : st.solvedLines;
-        const edgeCounts = new Map<string, number>();
-        const edgeUsed = new Map<string, number>();
-        const keyOf = (a: number, b: number) => `${Math.min(a, b)}-${Math.max(a, b)}`;
-        for (const line of solved) {
-          const [a, b, c] = line.indices;
-          for (const k of [keyOf(a, b), keyOf(b, c)]) edgeCounts.set(k, (edgeCounts.get(k) ?? 0) + 1);
-        }
-        // Draw all ribbons first and badges after, so crossing edges don't cover the symbols.
-        const badges: Array<{ x: number; y: number; symbol: string; color: string; r: number }> = [];
-        solved.forEach((line, index) => {
-          const [a, b, c] = line.indices;
-          const color = crossLinkColor(index);
-          for (const [from, to, symbol] of [[a, b, operationSymbol(line.op)], [b, c, '=']] as const) {
-            const p = lay.cells[from], q = lay.cells[to];
-            if (!p || !q) continue;
-            const k = keyOf(from, to);
-            const count = edgeCounts.get(k) ?? 1;
-            const lane = edgeUsed.get(k) ?? 0;
-            edgeUsed.set(k, lane + 1);
-            const dx = q.cx - p.cx, dy = q.cy - p.cy;
-            const len = Math.hypot(dx, dy);
-            const offset = (lane - (count - 1) / 2) * Math.min(7.5, lay.hexRadius * 0.57 / count) * (from < to ? 1 : -1);
-            const ox = -dy * offset / len, oy = dx * offset / len;
-            const rail = Math.max(3.6, Math.min(6, lay.hexRadius * 0.15));
-            ctx.save();
-            ctx.lineCap = 'round';
-            const pair = count === 1 ? [-rail, rail] : [0];
-            for (const side of pair) {
-              const rx = ox - dy * side / len, ry = oy + dx * side / len;
-              ctx.beginPath();
-              ctx.moveTo(p.cx + dx * 0.20 + rx, p.cy + dy * 0.20 + ry);
-              ctx.lineTo(p.cx + dx * 0.80 + rx, p.cy + dy * 0.80 + ry);
-              ctx.lineWidth = count === 1 ? 3.8 : 3.4;
-              ctx.strokeStyle = 'rgba(4,14,25,0.8)';
-              ctx.stroke();
-              ctx.lineWidth = count === 1 ? 2.1 : Math.max(1.05, Math.min(2.3, lay.hexRadius * 0.46 / count));
-              ctx.strokeStyle = color;
-              ctx.stroke();
-            }
-            ctx.restore();
-            // A shared seam gets one smaller badge so coloured strands stay visible.
-            if (lane === 0) badges.push({
-              x: (p.cx + q.cx) * 0.5,
-              y: (p.cy + q.cy) * 0.5,
-              symbol, color,
-              r: Math.max(6.5, Math.min(count === 1 ? 10 : 8, lay.hexRadius * 0.22)),
-            });
+        // 5. Subtle permanent etched constellation bands across every solved cross on this board
+        const drawEtchedBand = (
+          i0: number,
+          i1: number,
+          i2: number,
+          op: ConcreteOperation,
+          bandAlpha: number
+        ) => {
+          const a = lay.cells[i0];
+          const b = lay.cells[i1];
+          const c = lay.cells[i2];
+          if (!a || !b || !c) return;
+          const railOffset = Math.max(8, lay.hexRadius * 0.34);
+
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          // Twin slim translucent mitered rails framing straight or turning solved chains
+          for (const side of [-1, 1]) {
+            traceOffsetPolyline(ctx, a.cx, a.cy, b.cx, b.cy, c.cx, c.cy, railOffset * side);
+            ctx.lineWidth = 2.2;
+            ctx.strokeStyle = ar.answer.checkStroke;
+            ctx.globalAlpha = bandAlpha;
+            ctx.stroke();
           }
-        });
-        for (const badge of badges) {
-          drawSigilBadge(ctx, badge.x, badge.y, badge.r, badge.symbol, '#122633', badge.color, '#fffaf0', 0.96);
+          ctx.restore();
+
+          // Compact etched midpoint sigils (+ and =) sitting right on the shared seams (away from numbers!)
+          const badgeR = Math.max(8, Math.min(11.5, lay.hexRadius * 0.24));
+          drawSigilBadge(
+            ctx,
+            (a.cx + b.cx) * 0.5,
+            (a.cy + b.cy) * 0.5,
+            badgeR,
+            operationSymbol(op),
+            ar.chassisChannelFill,
+            ar.answer.checkStroke,
+            ar.answer.checkStroke,
+            Math.min(0.92, bandAlpha + 0.42)
+          );
+          drawSigilBadge(
+            ctx,
+            (b.cx + c.cx) * 0.5,
+            (b.cy + c.cy) * 0.5,
+            badgeR,
+            '=',
+            ar.chassisChannelFill,
+            ar.answer.checkStroke,
+            ar.answer.checkStroke,
+            Math.min(0.92, bandAlpha + 0.42)
+          );
+        };
+
+        if (st.interactiveMode === 'showcase' && st.showcaseLines) {
+          for (const sl of st.showcaseLines) {
+            drawEtchedBand(sl.indices[0], sl.indices[1], sl.indices[2], sl.op, 0.34);
+          }
+        } else {
+          for (let i = 0; i < st.solvedLines.length; i++) {
+            const sl = st.solvedLines[i];
+            drawEtchedBand(sl.indices[0], sl.indices[1], sl.indices[2], sl.op, 0.32);
+          }
         }
 
         // 5.5 Pulsing first-step hint guide (hintPath[0] -> hintPath[1], visible even over already-solved tiles)
