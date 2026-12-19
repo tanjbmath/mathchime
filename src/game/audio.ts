@@ -5,6 +5,9 @@ import {
   STEPS_PER_PHRASE,
   beatDurationSec,
 } from './rules';
+import breakerLineUrl from './breaker-line.mp3';
+import jettyShuffleUrl from './jetty-shuffle.mp3';
+import mangoReefUrl from './mango-reef.mp3';
 import monsoonUrl from './monsoon-lanterns.mp3';
 import { getTrack, midiToFreq } from './tracks';
 import type { TrackDefinition, TrackId, TrackStep } from './types';
@@ -16,12 +19,42 @@ export interface ScheduledRoundTiming {
   startPhraseIndex: number;
 }
 
+interface RecordedTrackConfig {
+  url: string;
+  bpm: number;
+  phrases: number;
+  hasBakedCue: boolean;
+}
+
 const LOOKAHEAD_SEC = 0.12;
 const SCHEDULER_INTERVAL_MS = 25;
-const MONSOON_BPM = 90;
-const MONSOON_PHRASES = 8;
-const MONSOON_PHRASE_SEC = BEATS_PER_PHRASE * beatDurationSec(MONSOON_BPM);
-const MONSOON_LOOP_SEC = MONSOON_PHRASES * MONSOON_PHRASE_SEC;
+
+const RECORDED_TRACKS: Partial<Record<TrackId, RecordedTrackConfig>> = {
+  'monsoon-lanterns': {
+    url: monsoonUrl,
+    bpm: 90,
+    phrases: 8,
+    hasBakedCue: true,
+  },
+  'mango-reef': {
+    url: mangoReefUrl,
+    bpm: 80,
+    phrases: 8,
+    hasBakedCue: false,
+  },
+  'jetty-shuffle': {
+    url: jettyShuffleUrl,
+    bpm: 98,
+    phrases: 8,
+    hasBakedCue: false,
+  },
+  'breaker-line': {
+    url: breakerLineUrl,
+    bpm: 120,
+    phrases: 8,
+    hasBakedCue: false,
+  },
+};
 
 /**
  * Self-contained Web Audio synthesizer and lookahead scheduler.
@@ -40,9 +73,10 @@ export class BeatHiveAudioEngine {
   private delayNode: DelayNode | null = null;
   private delayFeedback: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
-  private recordedBuffer: AudioBuffer | null = null;
-  private recordedDecodeStarted = false;
+  private recordedBuffers = new Map<TrackId, AudioBuffer>();
+  private recordedDecodeStarted = new Set<TrackId>();
   private recordedSource: AudioBufferSourceNode | null = null;
+  private recordedSourceTrackId: TrackId | null = null;
 
   private muted = false;
   private track: TrackDefinition = getTrack('driftwood-lullaby');
@@ -250,33 +284,64 @@ export class BeatHiveAudioEngine {
     }
   }
 
+  private getRecordedConfig(trackId: TrackId = this.track.id): RecordedTrackConfig | undefined {
+    return RECORDED_TRACKS[trackId];
+  }
+
   private prepareRecording(): void {
-    if (!this.ctx || this.recordedDecodeStarted || this.track.id !== 'monsoon-lanterns') return;
-    this.recordedDecodeStarted = true;
+    const trackId = this.track.id;
+    const cfg = this.getRecordedConfig(trackId);
+    if (!this.ctx || !cfg || this.recordedDecodeStarted.has(trackId)) return;
+    this.recordedDecodeStarted.add(trackId);
+    const phraseSec = BEATS_PER_PHRASE * beatDurationSec(cfg.bpm);
+    const loopSec = cfg.phrases * phraseSec;
     try {
-      const bytes = Uint8Array.from(atob(monsoonUrl.slice(monsoonUrl.indexOf(',') + 1)), (c) => c.charCodeAt(0));
-      void this.ctx.decodeAudioData(bytes.buffer).then((buffer) => {
-        if (Math.abs(buffer.duration - MONSOON_LOOP_SEC) < 0.075) this.recordedBuffer = buffer;
-      }).catch(() => { /* The sequenced fallback keeps the round playable. */ });
-    } catch { /* The sequenced fallback keeps the round playable. */ }
+      const bytes = Uint8Array.from(atob(cfg.url.slice(cfg.url.indexOf(',') + 1)), (c) =>
+        c.charCodeAt(0)
+      );
+      void this.ctx
+        .decodeAudioData(bytes.buffer)
+        .then((buffer) => {
+          if (Math.abs(buffer.duration - loopSec) < 0.085) {
+            this.recordedBuffers.set(trackId, buffer);
+          }
+        })
+        .catch(() => {
+          /* The sequenced fallback keeps the round playable. */
+        });
+    } catch {
+      /* The sequenced fallback keeps the round playable. */
+    }
   }
 
   private scheduleRecording(time: number): void {
-    if (!this.ctx || !this.musicBus || !this.recordedBuffer || this.recordedSource) return;
+    const trackId = this.track.id;
+    const cfg = this.getRecordedConfig(trackId);
+    const buffer = this.recordedBuffers.get(trackId);
+    if (!this.ctx || !this.musicBus || !cfg || !buffer || this.recordedSource) return;
+
+    const phraseSec = BEATS_PER_PHRASE * beatDurationSec(cfg.bpm);
+    const loopSec = cfg.phrases * phraseSec;
     const source = this.ctx.createBufferSource();
-    source.buffer = this.recordedBuffer;
+    source.buffer = buffer;
     source.loop = true;
-    source.loopEnd = Math.min(this.recordedBuffer.duration, MONSOON_LOOP_SEC);
-    source.playbackRate.value = this.bpm / MONSOON_BPM;
+    source.loopStart = 0;
+    source.loopEnd = Math.min(buffer.duration, loopSec);
+    source.playbackRate.value = this.bpm / cfg.bpm;
     source.connect(this.musicBus);
     const phrase = this.roundPhraseOffset + Math.floor(this.nextStepIndex / STEPS_PER_PHRASE);
-    const offset = (phrase % MONSOON_PHRASES) * MONSOON_PHRASE_SEC;
+    const offset = (phrase % cfg.phrases) * phraseSec;
     source.start(time, offset);
     if (this.mode === 'round') {
       const remainingSteps = this.roundTotalSteps - this.nextStepIndex;
-      source.stop(time + remainingSteps * beatDurationSec(this.bpm) / STEPS_PER_BEAT);
+      source.stop(time + (remainingSteps * beatDurationSec(this.bpm)) / STEPS_PER_BEAT);
     }
     this.recordedSource = source;
+    this.recordedSourceTrackId = trackId;
+  }
+
+  public isPlayingRecordedTrack(): boolean {
+    return this.recordedSource !== null && this.recordedSourceTrackId === this.track.id;
   }
 
   public getMode(): 'stopped' | 'preview' | 'round' {
@@ -355,8 +420,13 @@ export class BeatHiveAudioEngine {
     this.mode = 'stopped';
     if (this.recordedSource) {
       // Stop after a short release, matching the replaced music bus's fade.
-      try { this.recordedSource.stop((this.ctx?.currentTime ?? 0) + 0.03); } catch { /* Already stopped. */ }
+      try {
+        this.recordedSource.stop((this.ctx?.currentTime ?? 0) + 0.03);
+      } catch {
+        /* Already stopped. */
+      }
       this.recordedSource = null;
+      this.recordedSourceTrackId = null;
     }
     if (this.timerId !== null && typeof window !== 'undefined') {
       window.clearInterval(this.timerId);
@@ -425,10 +495,18 @@ export class BeatHiveAudioEngine {
       // Subtle swing on odd 16th notes
       const swingOffset = stepInPhrase % 2 === 1 ? stepDur * this.track.swing : 0;
       if (audioTime !== null) {
-        if (stepInPhrase === 0 && this.track.id === 'monsoon-lanterns') {
+        const recCfg = this.getRecordedConfig(this.track.id);
+        if (stepInPhrase === 0 && recCfg) {
           this.scheduleRecording(audioTime);
         }
-        if (!this.recordedSource) this.playTrackStep(step, audioTime + swingOffset, stepDur, stepInPhrase);
+        if (this.recordedSource) {
+          // Recorded loops without baked cues still trigger the game's existing answer-beat cue.
+          if (recCfg && !recCfg.hasBakedCue && step.cue) {
+            this.playAnswerBeatCue(audioTime + swingOffset, step.cue);
+          }
+        } else {
+          this.playTrackStep(step, audioTime + swingOffset, stepDur, stepInPhrase);
+        }
       }
 
       this.nextStepIndex++;

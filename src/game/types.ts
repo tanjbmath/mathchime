@@ -6,15 +6,18 @@ export type TrackId =
   | 'driftwood-lullaby'
   | 'pearl-tide'
   | 'kelp-sway'
+  | 'mango-reef'
   | 'lagoon-drift'
   | 'sunlit-current'
   | 'monsoon-lanterns'
   | 'dolphin-hop'
   | 'coral-bounce'
+  | 'jetty-shuffle'
   | 'starfish-groove'
   | 'riptide-rush'
   | 'manta-glide'
   | 'abyssal-sprint'
+  | 'breaker-line'
   | 'tsunami-pulse';
 
 export const RANDOM_TRACK_ID = 'random' as const;

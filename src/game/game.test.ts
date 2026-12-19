@@ -431,18 +431,35 @@ test('random question generation avoids canonical repeats across a round and var
   assert.notDeepEqual(runA, runB, 'unseeded runs should generate fresh sequences');
 });
 
-test('thirteen tracks are level-matched and ordered Basic < Mid < Hard tempo', () => {
-  assert.equal(TRACKS.length, 13);
+test('sixteen tracks are level-matched and ordered Basic < Mid < Hard tempo', () => {
+  assert.equal(TRACKS.length, 16);
   assert.equal(new Set(TRACKS.map((track) => track.id)).size, TRACKS.length);
   const monsoon = TRACKS.find((track) => track.id === 'monsoon-lanterns');
   assert.equal(monsoon?.defaultBpm, 90);
   assert.equal(monsoon?.level, 'standard');
+
+  // Verify the three new Beat Tap tracks sit inside existing tier BPM ranges
+  const mango = TRACKS.find((track) => track.id === 'mango-reef');
+  assert.equal(mango?.level, 'beginner');
+  assert.equal(mango?.defaultBpm, 80);
+  assert.equal(mango?.keyLabel, 'A Major');
+
+  const jetty = TRACKS.find((track) => track.id === 'jetty-shuffle');
+  assert.equal(jetty?.level, 'standard');
+  assert.equal(jetty?.defaultBpm, 98);
+  assert.equal(jetty?.keyLabel, 'F Minor');
+
+  const breaker = TRACKS.find((track) => track.id === 'breaker-line');
+  assert.equal(breaker?.level, 'challenge');
+  assert.equal(breaker?.defaultBpm, 120);
+  assert.equal(breaker?.keyLabel, 'B Minor');
+
   const basic = getTracksForLevel('beginner');
   const mid = getTracksForLevel('standard');
   const hard = getTracksForLevel('challenge');
-  assert.equal(basic.length, 4);
-  assert.equal(mid.length, 5);
-  assert.equal(hard.length, 4);
+  assert.equal(basic.length, 5);
+  assert.equal(mid.length, 6);
+  assert.equal(hard.length, 5);
   assert.equal(getDefaultTrackForLevel('beginner').id, 'driftwood-lullaby');
   assert.equal(getDefaultTrackForLevel('standard').id, 'sunlit-current');
   assert.equal(getDefaultTrackForLevel('challenge').id, 'riptide-rush');
@@ -487,10 +504,10 @@ test('thirteen tracks are level-matched and ordered Basic < Mid < Hard tempo', (
     );
   }
 
-  assert.equal(keyLabels.size, 12, 'tracks must cover 12 distinct musical keys');
-  assert.equal(melodySignatures.size, 12, 'tracks must have 12 distinct melodies');
-  assert.equal(bassSignatures.size, 12, 'tracks must have 12 distinct basslines');
-  assert.equal(drumSignatures.size, 12, 'tracks must have 12 distinct drum patterns');
+  assert.equal(keyLabels.size, 15, 'tracks must cover 15 distinct musical keys');
+  assert.equal(melodySignatures.size, 15, 'tracks must have 15 distinct melodies');
+  assert.equal(bassSignatures.size, 15, 'tracks must have 15 distinct basslines');
+  assert.equal(drumSignatures.size, 15, 'tracks must have 15 distinct drum patterns');
 });
 
 test('combo tiers escalate monotonically with valid progress and milestones', () => {

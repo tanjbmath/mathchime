@@ -270,6 +270,75 @@ const KELP_SWAY: TrackDefinition = {
   ],
 };
 
+const mangoDrums = {
+  kicks: { 0: 0.94, 6: 0.34, 8: 0.88, 12: 0.58, 16: 0.58 },
+  claps: { 4: 0.76, 10: 0.28 },
+  hats: { 0: 0.24, 2: 0.42, 4: 0.26, 6: 0.4, 7: 0.22, 8: 0.26, 10: 0.42, 12: 0.36, 14: 0.28, 16: 0.36, 18: 0.28 },
+  cueLevel: 0.7,
+};
+
+/**
+ * Basic 5: Mango Reef — A Major bright tropical pop with springy bass & hand percussion (80 BPM).
+ * Recorded MP3 loop provides produced audio; these 5-beat phrases act as fallback.
+ * Progression: Amaj9 -> F#m9 -> Dmaj9 -> E9sus4.
+ */
+const MANGO_REEF: TrackDefinition = {
+  id: 'mango-reef',
+  name: 'Mango Reef',
+  tagline: 'Tropical pop · Hand drums',
+  level: 'beginner',
+  defaultBpm: 80,
+  keyLabel: 'A Major',
+  accentHex: '#5bf0b8',
+  scaleMidi: [69, 71, 73, 76, 78, 81, 83, 85, 88],
+  fanfareMidi: [69, 73, 76, 81, 85, 88],
+  swing: 0.1,
+  voice: {
+    leadWave: 'triangle',
+    leadFilterHz: 2650,
+    bassWave: 'triangle',
+    bassFilterHz: 520,
+    padWave: 'sine',
+    padGain: 0.055,
+    delayTimeBeats: 0.5,
+    delayFeedback: 0.22,
+  },
+  phrases: [
+    buildPhrase(
+      { 0: 76, 2: 73, 4: 76, 6: 80, 8: 78, 10: 76 },
+      1.4,
+      { 0: 45, 3: 52, 6: 52, 8: 45, 12: 49, 16: 52 },
+      2.1,
+      [57, 61, 64, 68],
+      mangoDrums
+    ),
+    buildPhrase(
+      { 0: 73, 2: 69, 4: 73, 6: 76, 8: 73, 10: 71 },
+      1.4,
+      { 0: 42, 3: 49, 6: 49, 8: 42, 12: 45, 16: 49 },
+      2.1,
+      [54, 57, 61, 64],
+      mangoDrums
+    ),
+    buildPhrase(
+      { 0: 74, 2: 76, 4: 81, 6: 78, 8: 76, 10: 73 },
+      1.4,
+      { 0: 38, 3: 45, 6: 45, 8: 38, 12: 42, 16: 45 },
+      2.1,
+      [50, 54, 57, 61],
+      mangoDrums
+    ),
+    buildPhrase(
+      { 0: 74, 2: 73, 4: 71, 6: 73, 8: 76, 10: 73 },
+      1.4,
+      { 0: 40, 3: 47, 6: 47, 8: 40, 12: 44, 16: 47 },
+      2.1,
+      [52, 57, 59, 62],
+      mangoDrums
+    ),
+  ],
+};
+
 const lagoonDrums = {
   kicks: { 0: 0.9, 5: 0.22, 8: 0.88, 12: 0.6, 16: 0.6 },
   claps: { 4: 0.8, 11: 0.22 },
@@ -541,6 +610,75 @@ const CORAL_BOUNCE: TrackDefinition = {
       1.4,
       [48, 52, 55],
       coralDrums
+    ),
+  ],
+};
+
+const jettyDrums = {
+  kicks: { 0: 1.0, 7: 0.36, 8: 0.94, 12: 0.68, 16: 0.68 },
+  claps: { 4: 0.92, 7: 0.2, 11: 0.32, 14: 0.22 },
+  hats: { 0: 0.28, 1: 0.22, 2: 0.56, 3: 0.3, 4: 0.28, 6: 0.54, 8: 0.28, 10: 0.56, 11: 0.32, 12: 0.44, 14: 0.4, 16: 0.44, 18: 0.4 },
+  cueLevel: 0.8,
+};
+
+/**
+ * Mid 6: Jetty Shuffle — F Minor bouncy UK garage with warm chords & syncopated drums (98 BPM).
+ * Recorded MP3 loop provides produced audio; these 5-beat phrases act as fallback.
+ * Progression: Fm9 -> Dbmaj9 -> Bbm9 -> C7sus4.
+ */
+const JETTY_SHUFFLE: TrackDefinition = {
+  id: 'jetty-shuffle',
+  name: 'Jetty Shuffle',
+  tagline: 'UK garage · Warm chords',
+  level: 'standard',
+  defaultBpm: 98,
+  keyLabel: 'F Minor',
+  accentHex: '#7ad7ff',
+  scaleMidi: [65, 68, 70, 72, 75, 77, 80, 82, 84],
+  fanfareMidi: [65, 68, 72, 77, 80, 84],
+  swing: 0.18,
+  voice: {
+    leadWave: 'triangle',
+    leadFilterHz: 2900,
+    bassWave: 'sawtooth',
+    bassFilterHz: 760,
+    padWave: 'sine',
+    padGain: 0.05,
+    delayTimeBeats: 0.375,
+    delayFeedback: 0.22,
+  },
+  phrases: [
+    buildPhrase(
+      { 0: 72, 3: 75, 6: 77, 8: 75, 10: 72 },
+      1.2,
+      { 0: 41, 3: 48, 6: 53, 8: 41, 11: 44, 12: 44, 16: 48 },
+      1.3,
+      [53, 56, 60, 63],
+      jettyDrums
+    ),
+    buildPhrase(
+      { 0: 72, 3: 70, 6: 68, 8: 72, 10: 75 },
+      1.2,
+      { 0: 37, 3: 44, 6: 49, 8: 37, 11: 41, 12: 41, 16: 44 },
+      1.3,
+      [49, 53, 56, 60],
+      jettyDrums
+    ),
+    buildPhrase(
+      { 0: 70, 3: 72, 6: 75, 8: 73, 10: 70 },
+      1.2,
+      { 0: 34, 3: 41, 6: 46, 8: 34, 11: 37, 12: 37, 16: 41 },
+      1.3,
+      [46, 49, 53, 56],
+      jettyDrums
+    ),
+    buildPhrase(
+      { 0: 70, 3: 68, 6: 70, 8: 72, 10: 67 },
+      1.2,
+      { 0: 36, 3: 43, 6: 48, 8: 36, 11: 41, 12: 41, 16: 43 },
+      1.3,
+      [48, 53, 55, 58],
+      jettyDrums
     ),
   ],
 };
@@ -830,6 +968,81 @@ const ABYSSAL_SPRINT: TrackDefinition = {
   ],
 };
 
+const breakerDrums = {
+  kicks: { 0: 1.0, 6: 0.36, 8: 0.96, 12: 0.72, 16: 0.72 },
+  claps: { 4: 1.0, 7: 0.24, 10: 0.34, 14: 0.24, 18: 0.28 },
+  hats: {
+    0: 0.46, 1: 0.24, 2: 0.62, 3: 0.28,
+    4: 0.46, 5: 0.24, 6: 0.62, 7: 0.28,
+    8: 0.46, 9: 0.24, 10: 0.62, 11: 0.28,
+    12: 0.56, 13: 0.22, 14: 0.44, 15: 0.22,
+    16: 0.56, 17: 0.22, 18: 0.44, 19: 0.24,
+  },
+  cueLevel: 0.88,
+};
+
+/**
+ * Hard 5: Breaker Line — B Minor drum-and-bass energy with fast breakbeat over a clear pulse (120 BPM).
+ * Recorded MP3 loop provides produced audio; these 5-beat phrases act as fallback.
+ * Progression: Bm9 -> Gmaj9 -> Dmaj9 -> F#m7.
+ */
+const BREAKER_LINE: TrackDefinition = {
+  id: 'breaker-line',
+  name: 'Breaker Line',
+  tagline: 'DnB breakbeat · Clear pulse',
+  level: 'challenge',
+  defaultBpm: 120,
+  keyLabel: 'B Minor',
+  accentHex: '#ff7a9e',
+  scaleMidi: [71, 74, 76, 78, 81, 83, 86, 88, 90],
+  fanfareMidi: [71, 74, 78, 83, 86, 90],
+  swing: 0,
+  voice: {
+    leadWave: 'sawtooth',
+    leadFilterHz: 3750,
+    bassWave: 'sawtooth',
+    bassFilterHz: 1080,
+    padWave: 'triangle',
+    padGain: 0.055,
+    delayTimeBeats: 0.5,
+    delayFeedback: 0.26,
+  },
+  phrases: [
+    buildPhrase(
+      { 0: 74, 2: 78, 4: 81, 6: 78, 8: 83, 10: 81 },
+      1.05,
+      { 0: 35, 3: 35, 4: 38, 8: 42, 12: 35, 16: 35 },
+      1.1,
+      [59, 62, 66, 69],
+      breakerDrums
+    ),
+    buildPhrase(
+      { 0: 78, 2: 74, 4: 79, 6: 78, 8: 81, 10: 78 },
+      1.05,
+      { 0: 31, 3: 31, 4: 38, 8: 35, 12: 31, 16: 31 },
+      1.1,
+      [55, 59, 62, 66],
+      breakerDrums
+    ),
+    buildPhrase(
+      { 0: 81, 2: 78, 4: 83, 6: 81, 8: 78, 10: 76 },
+      1.05,
+      { 0: 38, 3: 38, 4: 33, 8: 38, 12: 38, 16: 38 },
+      1.1,
+      [50, 54, 57, 61],
+      breakerDrums
+    ),
+    buildPhrase(
+      { 0: 76, 2: 78, 4: 81, 6: 78, 8: 76, 10: 73 },
+      1.05,
+      { 0: 42, 3: 42, 4: 37, 8: 40, 12: 42, 16: 42 },
+      1.1,
+      [54, 57, 61, 64],
+      breakerDrums
+    ),
+  ],
+};
+
 const tsunamiDrums = {
   kicks: { 0: 1.0, 2: 0.42, 4: 0.5, 8: 1.0, 10: 0.55, 12: 0.94, 16: 0.94 },
   claps: { 4: 1.0, 12: 0.44, 16: 0.44 },
@@ -917,15 +1130,18 @@ export const TRACKS: readonly TrackDefinition[] = [
   DRIFTWOOD_LULLABY,
   PEARL_TIDE,
   KELP_SWAY,
+  MANGO_REEF,
   LAGOON_DRIFT,
   SUNLIT_CURRENT,
   MONSOON_LANTERNS,
   DOLPHIN_HOP,
   CORAL_BOUNCE,
+  JETTY_SHUFFLE,
   STARFISH_GROOVE,
   RIPTIDE_RUSH,
   MANTA_GLIDE,
   ABYSSAL_SPRINT,
+  BREAKER_LINE,
   TSUNAMI_PULSE,
 ];
 
