@@ -41,6 +41,7 @@ async function main() {
     sourcemap: false,
     loader: {
       '.css': 'empty',
+      '.mp3': 'dataurl',
     },
     define: {
       'process.env.NODE_ENV': '"production"',

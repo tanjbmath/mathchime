@@ -8,6 +8,7 @@ export type TrackId =
   | 'kelp-sway'
   | 'lagoon-drift'
   | 'sunlit-current'
+  | 'monsoon-lanterns'
   | 'dolphin-hop'
   | 'coral-bounce'
   | 'starfish-groove'

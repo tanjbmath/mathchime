@@ -30,6 +30,9 @@ export default defineConfig(() => {
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
+    build: {
+      assetsInlineLimit: (filePath) => filePath.endsWith('monsoon-lanterns.mp3') ? true : undefined,
+    },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },

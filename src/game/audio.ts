@@ -5,6 +5,7 @@ import {
   STEPS_PER_PHRASE,
   beatDurationSec,
 } from './rules';
+import monsoonUrl from './monsoon-lanterns.mp3';
 import { getTrack, midiToFreq } from './tracks';
 import type { TrackDefinition, TrackId, TrackStep } from './types';
 
@@ -17,6 +18,10 @@ export interface ScheduledRoundTiming {
 
 const LOOKAHEAD_SEC = 0.12;
 const SCHEDULER_INTERVAL_MS = 25;
+const MONSOON_BPM = 90;
+const MONSOON_PHRASES = 8;
+const MONSOON_PHRASE_SEC = BEATS_PER_PHRASE * beatDurationSec(MONSOON_BPM);
+const MONSOON_LOOP_SEC = MONSOON_PHRASES * MONSOON_PHRASE_SEC;
 
 /**
  * Self-contained Web Audio synthesizer and lookahead scheduler.
@@ -35,6 +40,9 @@ export class BeatHiveAudioEngine {
   private delayNode: DelayNode | null = null;
   private delayFeedback: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private recordedBuffer: AudioBuffer | null = null;
+  private recordedDecodeStarted = false;
+  private recordedSource: AudioBufferSourceNode | null = null;
 
   private muted = false;
   private track: TrackDefinition = getTrack('driftwood-lullaby');
@@ -230,6 +238,7 @@ export class BeatHiveAudioEngine {
   public setTrackAndBpm(trackId: TrackId, bpm: number): void {
     this.track = getTrack(trackId);
     this.bpm = bpm;
+    this.prepareRecording();
     if (this.ctx && this.delayNode && this.delayFeedback) {
       const now = this.ctx.currentTime;
       this.delayNode.delayTime.setTargetAtTime(
@@ -239,6 +248,35 @@ export class BeatHiveAudioEngine {
       );
       this.delayFeedback.gain.setTargetAtTime(this.track.voice.delayFeedback, now, 0.04);
     }
+  }
+
+  private prepareRecording(): void {
+    if (!this.ctx || this.recordedDecodeStarted || this.track.id !== 'monsoon-lanterns') return;
+    this.recordedDecodeStarted = true;
+    try {
+      const bytes = Uint8Array.from(atob(monsoonUrl.slice(monsoonUrl.indexOf(',') + 1)), (c) => c.charCodeAt(0));
+      void this.ctx.decodeAudioData(bytes.buffer).then((buffer) => {
+        if (Math.abs(buffer.duration - MONSOON_LOOP_SEC) < 0.075) this.recordedBuffer = buffer;
+      }).catch(() => { /* The sequenced fallback keeps the round playable. */ });
+    } catch { /* The sequenced fallback keeps the round playable. */ }
+  }
+
+  private scheduleRecording(time: number): void {
+    if (!this.ctx || !this.musicBus || !this.recordedBuffer || this.recordedSource) return;
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.recordedBuffer;
+    source.loop = true;
+    source.loopEnd = Math.min(this.recordedBuffer.duration, MONSOON_LOOP_SEC);
+    source.playbackRate.value = this.bpm / MONSOON_BPM;
+    source.connect(this.musicBus);
+    const phrase = this.roundPhraseOffset + Math.floor(this.nextStepIndex / STEPS_PER_PHRASE);
+    const offset = (phrase % MONSOON_PHRASES) * MONSOON_PHRASE_SEC;
+    source.start(time, offset);
+    if (this.mode === 'round') {
+      const remainingSteps = this.roundTotalSteps - this.nextStepIndex;
+      source.stop(time + remainingSteps * beatDurationSec(this.bpm) / STEPS_PER_BEAT);
+    }
+    this.recordedSource = source;
   }
 
   public getMode(): 'stopped' | 'preview' | 'round' {
@@ -315,6 +353,11 @@ export class BeatHiveAudioEngine {
 
   public stop(): void {
     this.mode = 'stopped';
+    if (this.recordedSource) {
+      // Stop after a short release, matching the replaced music bus's fade.
+      try { this.recordedSource.stop((this.ctx?.currentTime ?? 0) + 0.03); } catch { /* Already stopped. */ }
+      this.recordedSource = null;
+    }
     if (this.timerId !== null && typeof window !== 'undefined') {
       window.clearInterval(this.timerId);
       this.timerId = null;
@@ -382,7 +425,10 @@ export class BeatHiveAudioEngine {
       // Subtle swing on odd 16th notes
       const swingOffset = stepInPhrase % 2 === 1 ? stepDur * this.track.swing : 0;
       if (audioTime !== null) {
-        this.playTrackStep(step, audioTime + swingOffset, stepDur, stepInPhrase);
+        if (stepInPhrase === 0 && this.track.id === 'monsoon-lanterns') {
+          this.scheduleRecording(audioTime);
+        }
+        if (!this.recordedSource) this.playTrackStep(step, audioTime + swingOffset, stepDur, stepInPhrase);
       }
 
       this.nextStepIndex++;

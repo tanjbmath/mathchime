@@ -904,12 +904,22 @@ const TSUNAMI_PULSE: TrackDefinition = {
   ],
 };
 
+// The sequenced phrases provide a fallback on browsers that cannot decode the recording.
+const MONSOON_LANTERNS: TrackDefinition = {
+  ...SUNLIT_CURRENT,
+  id: 'monsoon-lanterns',
+  name: 'Monsoon Lanterns',
+  tagline: 'Plucked strings · Hand drums',
+  accentHex: '#ffad72',
+};
+
 export const TRACKS: readonly TrackDefinition[] = [
   DRIFTWOOD_LULLABY,
   PEARL_TIDE,
   KELP_SWAY,
   LAGOON_DRIFT,
   SUNLIT_CURRENT,
+  MONSOON_LANTERNS,
   DOLPHIN_HOP,
   CORAL_BOUNCE,
   STARFISH_GROOVE,
