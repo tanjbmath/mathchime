@@ -84,6 +84,7 @@ export interface RoundSummary extends RoundStats {
   previousBestScore: number;
   boardsCleared?: number;
   endedNoMoves?: boolean;
+  bonusLinks?: number;
   settings: ResolvedRoundSettings;
 }
 

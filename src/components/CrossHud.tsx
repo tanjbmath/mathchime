@@ -24,6 +24,7 @@ import {
 import { RoboBee } from './RoboBee';
 
 interface CrossHudProps {
+  bonusActive: boolean;
   boardNumber: number;
   boardsCleared: number;
   solvedCount: number;
@@ -54,6 +55,7 @@ interface CrossHudProps {
  * - Reserved single-line feedback slot (zero layout shift).
  */
 export const CrossHud: React.FC<CrossHudProps> = ({
+  bonusActive,
   boardNumber,
   boardsCleared,
   solvedCount,
@@ -107,6 +109,7 @@ export const CrossHud: React.FC<CrossHudProps> = ({
     <div
       data-testid="cross-hud"
       data-theme={theme}
+      data-bonus={bonusActive ? 'true' : 'false'}
       data-board={boardNumber}
       data-boards-cleared={boardsCleared}
       data-solved={solvedCount}
@@ -184,12 +187,13 @@ export const CrossHud: React.FC<CrossHudProps> = ({
 
           <div className="flex flex-col leading-none min-w-[40px]">
             <span className="text-[10px] sm:text-[11px] font-bold tracking-wider uppercase text-[var(--text-muted)]">
-              Time
+              {bonusActive ? 'Bonus' : 'Time'}
             </span>
             <span
               data-testid="hud-time"
+              aria-label={bonusActive ? `Bonus time: ${displayTime} seconds` : `Time: ${displayTime} seconds`}
               className={`font-arcade text-2xl sm:text-3xl font-black tabular-nums text-stroke-sm ${
-                displayTime <= 15 ? 'text-[var(--time-low)]' : 'text-[var(--accent-secondary)]'
+                bonusActive ? 'text-[var(--accent-gold)]' : displayTime <= 15 ? 'text-[var(--time-low)]' : 'text-[var(--accent-secondary)]'
               }`}
             >
               {displayTime}s
@@ -412,7 +416,7 @@ export const CrossHud: React.FC<CrossHudProps> = ({
           </span>
         ) : (
           <span className="text-xs font-semibold text-[var(--text-muted)]">
-            Drag 3 touching tiles (can turn) · {exampleText}
+            {bonusActive ? 'Bonus round · Find more links!' : `Drag 3 touching tiles (can turn) · ${exampleText}`}
           </span>
         )}
       </div>

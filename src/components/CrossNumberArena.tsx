@@ -10,6 +10,7 @@ import React, {
 import {
   areCrossNeighbors,
   buildCrossHexLayout,
+  crossLinkColor,
   isValidCrossStep,
   type CrossHexLayout,
   type CrossSolvedLine,
@@ -413,19 +414,27 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
       return s;
     }, [solvedLines]);
 
-    const intersectionCellSet = useMemo(() => {
-      const counts = new Map<number, number>();
-      for (const line of solvedLines) {
-        for (const idx of line.indices) {
-          counts.set(idx, (counts.get(idx) ?? 0) + 1);
-        }
-      }
-      const out = new Set<number>();
-      counts.forEach((c, idx) => {
-        if (c >= 2) out.add(idx);
+    const cellLinkIndices = useMemo(() => {
+      const result: number[][] = Array.from({ length: size }, () => []);
+      const lines = interactiveMode === 'showcase' ? (showcaseLines ?? []) : solvedLines;
+      lines.forEach((line, colorIndex) => {
+        for (const index of line.indices) result[index]?.push(colorIndex);
       });
-      return out;
-    }, [solvedLines]);
+      return result;
+    }, [size, interactiveMode, showcaseLines, solvedLines]);
+    const solvedFacets = useMemo(() => {
+      const palettes = (interactiveMode === 'showcase' ? (showcaseLines ?? []) : solvedLines).map(
+        (_, index): TileFacetPalette => ({
+          bevelTop: crossLinkColor(index, 74),
+          bevelMid: crossLinkColor(index, 51),
+          bevelBot: crossLinkColor(index, 26),
+          faceTop: crossLinkColor(index, 47),
+          faceMid: crossLinkColor(index, 34),
+          faceBot: crossLinkColor(index, 23),
+        })
+      );
+      return palettes;
+    }, [interactiveMode, showcaseLines, solvedLines]);
 
     // Per-cell transient motion arrays (max 24 cells)
     const liftRef = useRef<Float32Array>(new Float32Array(32));
@@ -555,7 +564,8 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
       operation,
       solvedLines,
       solvedCellSet,
-      intersectionCellSet,
+      cellLinkIndices,
+      solvedFacets,
       streak,
       hintPath,
       theme,
@@ -573,7 +583,8 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
       operation,
       solvedLines,
       solvedCellSet,
-      intersectionCellSet,
+      cellLinkIndices,
+      solvedFacets,
       streak,
       hintPath,
       theme,
@@ -958,8 +969,11 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           }
         }
 
-        // 7. Equation stamp popup (play mode only)
-        if (!opts.isShowcase && opts.values && opts.points !== undefined) {
+        // Only the latest equation or win banner stays on the board.
+        if (!opts.isShowcase) {
+          for (const pop of popupsRef.current) pop.active = false;
+        }
+        if (!opts.isShowcase && !opts.isBoardClear && opts.values && opts.points !== undefined) {
           const eqLabel = `${opts.values[0]} ${operationSymbol(op)} ${opts.values[1]} = ${opts.values[2]}`;
           const subParts = [`+${opts.points}`];
           if (opts.streak >= 2) subParts.push(`${opts.streak}×`);
@@ -1613,8 +1627,6 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
 
         // Determine active selection (at length 2, any unvisited neighbor of sel[1] can complete a turning path)
         const sel = selectedPathRef.current;
-        const showcaseLine0 = st.showcaseLines?.[0];
-        const showcaseLine1 = st.showcaseLines?.[1];
 
         // 4. Beveled hex tiles + bold crisp numerals
         for (let i = 0; i < lay.cells.length; i++) {
@@ -1622,18 +1634,9 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           const val = st.values[i];
           const selPos = sel.indexOf(i);
           const isSelected = selPos >= 0;
-          const isSolved =
-            st.interactiveMode === 'showcase'
-              ? Boolean(
-                  showcaseLine0?.indices.includes(i) || showcaseLine1?.indices.includes(i)
-                )
-              : st.solvedCellSet.has(i);
-          const isIntersection =
-            st.interactiveMode === 'showcase'
-              ? Boolean(
-                  showcaseLine0?.indices.includes(i) && showcaseLine1?.indices.includes(i)
-                )
-              : st.intersectionCellSet.has(i);
+          const memberships = st.cellLinkIndices[i];
+          const isSolved = memberships.length > 0;
+          const isIntersection = memberships.length > 1;
           const isAim =
             st.interactiveMode === 'play' &&
             sel.length === 2 &&
@@ -1644,6 +1647,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           const lift = liftRef.current[i];
           const flash = flashRef.current[i];
           const wrong = wrongRef.current[i];
+          const linkFaceVisible = isSolved && !isSelected && wrong <= 0.15;
           const dup = dupRef.current[i];
 
           // Staggered diagonal wave entrance when a fresh board is dealt
@@ -1673,8 +1677,9 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             meniscus = ar.question.meniscus;
             textStroke = ar.question.textStroke;
           } else if (isSolved) {
-            fac = ar.answer.correct;
-            textStroke = ar.answer.textStrokeCorrect;
+            fac = st.solvedFacets[memberships[0]];
+            meniscus = 'rgba(242, 249, 255, 0.13)';
+            textStroke = '#071925';
           } else if (st.interactiveMode === 'showcase') {
             fac = i % 2 === 0 ? ar.answer.showcaseA : ar.answer.showcaseB;
           } else if (isAim) {
@@ -1699,6 +1704,27 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             `c${i}:${isSelected ? 's' : isSolved ? 'k' : wrong > 0.15 ? 'w' : isAim ? 'a' : 'b'}`
           );
 
+          if (linkFaceVisible && isIntersection) {
+            // Use hard colour boundaries, not blended hues, so every link
+            // is still visible when the tile belongs to several equations.
+            const key = `multi:${i}:${memberships.join(',')}`;
+            let split = faceGradCache.get(key);
+            if (!split) {
+              const reach = cell.radius * 0.8;
+              split = ctx.createLinearGradient(cell.cx - reach, cell.cy - reach * 0.32,
+                cell.cx + reach, cell.cy + reach * 0.32);
+              memberships.forEach((index, sector) => {
+                const color = crossLinkColor(index, 35);
+                split!.addColorStop(sector / memberships.length, color);
+                split!.addColorStop((sector + 1) / memberships.length, color);
+              });
+              faceGradCache.set(key, split);
+            }
+            tracePoly(ctx, innerVerts);
+            ctx.fillStyle = split;
+            ctx.fill();
+          }
+
           // Diagonal sheen flash right after completing a cross
           if (flash > 0.04) {
             tracePoly(ctx, innerVerts);
@@ -1722,7 +1748,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             ctx.strokeStyle = ar.question.strokeActive;
           } else if (isSolved) {
             ctx.lineWidth = isIntersection ? 2.6 : 1.9;
-            ctx.strokeStyle = isIntersection ? '#ffffff' : ar.answer.strokeCorrect;
+            ctx.strokeStyle = isIntersection ? '#d9e7ef' : crossLinkColor(memberships[0], 70);
           } else if (isAim) {
             ctx.lineWidth = 1.9;
             ctx.setLineDash([5, 4]);
@@ -1748,7 +1774,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             ctx.save();
             ctx.translate(cell.cx, gy);
             ctx.rotate(Math.PI / 4);
-            ctx.fillStyle = isIntersection ? '#ffffff' : ar.answer.checkStroke;
+            ctx.fillStyle = isIntersection ? '#ffffff' : crossLinkColor(memberships[0], 78);
             ctx.fillRect(-gr, -gr, gr * 2, gr * 2);
             ctx.restore();
           }

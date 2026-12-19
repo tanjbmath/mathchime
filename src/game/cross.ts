@@ -15,6 +15,20 @@ import type {
 const SQRT3 = Math.sqrt(3);
 
 export const CROSS_ROUND_SECONDS = 90;
+export const CROSS_BONUS_SECONDS = 10;
+
+export function getCrossClearAction(justLitHive: boolean, remainingLinks: number) {
+  if (remainingLinks === 0) return 'finish';
+  return justLitHive ? 'bonus' : 'continue';
+}
+
+const CROSS_LINK_HUES = [193, 322, 140, 265, 22, 168, 290, 222, 52, 350];
+/** A stable hue per solved link, independent of operator, theme, and frame. */
+export function crossLinkColor(index: number, lightness?: number): string {
+  const hue = CROSS_LINK_HUES[index] ?? (((index - CROSS_LINK_HUES.length) * 137.508 + 87) % 360).toFixed(3);
+  const featured = index < CROSS_LINK_HUES.length;
+  return `hsl(${hue} ${featured ? 92 : 81}% ${lightness ?? (featured ? 69 : 76)}%)`;
+}
 export const CROSS_BASE_POINTS = 100;
 export const CROSS_STREAK_STEP = 15;
 export const CROSS_MAX_STREAK_STEPS = 8;

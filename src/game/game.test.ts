@@ -978,3 +978,17 @@ test('cross-number keys, intersections, scoring, hints, and mode/crossSize persi
     'cross:add:beginner:24'
   );
 });
+
+
+test('a completed hive enters one ten-second bonus only when links remain', async () => {
+  const { CROSS_BONUS_SECONDS, getCrossClearAction, crossLinkColor } = await import('./cross');
+  assert.equal(CROSS_BONUS_SECONDS, 10);
+  assert.equal(getCrossClearAction(false, 6), 'continue');
+  assert.equal(getCrossClearAction(true, 6), 'bonus');
+  assert.equal(getCrossClearAction(false, 4), 'continue');
+  assert.equal(getCrossClearAction(true, 0), 'finish');
+  assert.equal(getCrossClearAction(false, 0), 'finish');
+  const colors = Array.from({ length: 200 }, (_, i) => crossLinkColor(i));
+  assert.equal(new Set(colors).size, colors.length);
+  assert.equal(crossLinkColor(3), crossLinkColor(3));
+});
