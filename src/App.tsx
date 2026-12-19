@@ -9,6 +9,8 @@ import { StartScreen } from './components/StartScreen';
 import { BeatHiveAudioEngine, type ScheduledRoundTiming } from './game/audio';
 import {
   CROSS_BOARD_CLEAR_BONUS,
+  CROSS_BONUS_SECONDS,
+  getCrossClearAction,
   CROSS_ROUND_SECONDS,
   canonicalCrossLineKey,
   computeCrossPoints,
@@ -168,6 +170,7 @@ export default function App() {
   const [summary, setSummary] = useState<RoundSummary | null>(null);
 
   // Cross Link puzzle UI state (updated only on discrete drag/commit/board edges)
+  const [crossBonusActive, setCrossBonusActive] = useState(false);
   const [crossBoard, setCrossBoard] = useState<CrossBoard | null>(null);
   const [crossBoardNumber, setCrossBoardNumber] = useState<number>(1);
   const [crossBoardsCleared, setCrossBoardsCleared] = useState<number>(0);
@@ -226,6 +229,8 @@ export default function App() {
     solvedKeys: Set<string>;
     solvedCells: Set<number>;
     hiveLit: boolean;
+    bonusActive: boolean;
+    bonusLinks: number;
     boardNumber: number;
     boardsCleared: number;
     solveSeq: number;
@@ -240,6 +245,8 @@ export default function App() {
     solvedKeys: new Set(),
     solvedCells: new Set(),
     hiveLit: false,
+    bonusActive: false,
+    bonusLinks: 0,
     boardNumber: 1,
     boardsCleared: 0,
     solveSeq: 0,
@@ -474,6 +481,9 @@ export default function App() {
       cr.solvedKeys = new Set();
       cr.solvedCells = new Set();
       cr.hiveLit = false;
+      cr.bonusActive = false;
+      cr.bonusLinks = 0;
+      setCrossBonusActive(false);
       cr.pendingGameEnd = false;
       setCrossBoard(nextBoard);
       setCrossBoardNumber(boardNumber);
@@ -511,6 +521,7 @@ export default function App() {
       if (isCross) {
         computed.boardsCleared = crossRef.current.boardsCleared;
         computed.endedNoMoves = reason === 'no-moves';
+        computed.bonusLinks = crossRef.current.bonusActive ? crossRef.current.bonusLinks : undefined;
       }
     const { isNewConfigBest } = recordRoundBest(rd.roundSettings, {
       score: computed.score,
@@ -686,7 +697,11 @@ export default function App() {
         finishRound('no-moves');
         return;
       }
-      cr.remainingSec = Math.max(0.2, cr.endAudioSec - audioRef.current!.getNowSec());
+      cr.remainingSec = Math.max(0, cr.endAudioSec - audioRef.current!.getNowSec());
+      if (cr.remainingSec <= 0) {
+        finishRound('time');
+        return;
+      }
       clearCrossDealTimer();
       setCrossSelection([]);
       crossHiveRef.current?.clearSelection();
@@ -1026,6 +1041,7 @@ export default function App() {
       const audio = audioRef.current!;
       audio.unlock();
       const now = audio.getNowSec();
+      if (now >= cr.endAudioSec) return;
       const [i0, i1, i2] = indices;
       const key = canonicalCrossLineKey(i0, i1, i2);
 
@@ -1090,7 +1106,18 @@ export default function App() {
         cr.boardsCleared++;
         setCrossBoardsCleared(cr.boardsCleared);
       }
-      const isNoMovesLeft = remainingLinks === 0;
+      // Reset the clock once, on the exact solve that finishes tile coverage.
+      const clearAction = getCrossClearAction(justLitHive, remainingLinks);
+      const isNoMovesLeft = clearAction === 'finish';
+      if (cr.bonusActive) cr.bonusLinks++;
+      if (clearAction === 'bonus') {
+        cr.bonusActive = true;
+        cr.remainingSec = CROSS_BONUS_SECONDS;
+        cr.endAudioSec = now + CROSS_BONUS_SECONDS;
+        rd.lastCeilSec = CROSS_BONUS_SECONDS;
+        setSecondsLeft(CROSS_BONUS_SECONDS);
+        setCrossBonusActive(true);
+      }
       const isMilestoneSweep = isNoMovesLeft || justLitHive;
       const boardBonus = justLitHive ? CROSS_BOARD_CLEAR_BONUS : 0;
       const awarded = pts.total + boardBonus;
@@ -1146,7 +1173,7 @@ export default function App() {
       const feedbackText = isNoMovesLeft
         ? `No more links · +${awarded}`
         : justLitHive
-          ? `All tiles lit! +${awarded} · ${remainingLinks} left`
+          ? `Hive lit! +${awarded} · Bonus round`
           : newTileCount === 0
             ? `${eqStr} · +${awarded} · ${remainingLinks} left`
             : sharedIndices.length > 0
@@ -1421,6 +1448,7 @@ export default function App() {
       ) : activeMode === 'cross' && crossBoard ? (
         <main className="relative z-10 w-full h-[100dvh] flex flex-col justify-between overflow-hidden safe-pb">
           <CrossHud
+            bonusActive={crossBonusActive}
             boardNumber={crossBoardNumber}
             boardsCleared={crossBoardsCleared}
             solvedCount={crossSolvedTiles}
@@ -1474,9 +1502,9 @@ export default function App() {
 
           <p className="w-full text-center text-[11px] sm:text-xs text-[var(--text-subtle)] pb-1 px-4 select-none">
             <span className="hidden sm:inline">
-              Drag 3 touching tiles (turns allowed) · Ends when no links remain · H hint · T theme · P pause
+              Drag 3 touching tiles · Light the hive for a bonus round · H hint · P pause
             </span>
-            <span className="sm:hidden">Drag 3 touching tiles · turns allowed</span>
+            <span className="sm:hidden">Drag 3 touching tiles · light the hive</span>
           </p>
         </main>
       ) : (

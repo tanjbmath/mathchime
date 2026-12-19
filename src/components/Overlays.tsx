@@ -96,10 +96,14 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
         ? 'Aurora Master!'
         : 'Reef Master!';
   const endedNoMoves = isCross && Boolean(summary.endedNoMoves);
+  const hiveLit = isCross && (summary.boardsCleared ?? 0) > 0;
+  const bonusText = summary.bonusLinks === undefined ? '' : ` · ${summary.bonusLinks} bonus ${summary.bonusLinks === 1 ? 'link' : 'links'}`;
   const headline = isCross
     ? endedNoMoves
       ? 'All Links Found!'
-      : summary.correct >= 8 && summary.accuracy >= 80
+      : hiveLit
+        ? 'Hive Complete!'
+        : summary.correct >= 8 && summary.accuracy >= 80
         ? topHeadline
         : summary.correct >= 4
           ? 'Great Linking!'
@@ -120,12 +124,12 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
       aria-modal="true"
       aria-labelledby="results-heading"
       data-testid="results-modal"
-      data-end-reason={isCross ? (endedNoMoves ? 'no-moves' : 'time') : 'complete'}
+      data-end-reason={isCross ? (endedNoMoves ? 'no-moves' : summary.bonusLinks !== undefined ? 'bonus-time' : 'time') : 'complete'}
       className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[var(--bg-scrim)] overflow-y-auto"
     >
       <div className="hive-plaque w-full max-w-[400px] rounded-2xl p-6 sm:p-7 flex flex-col items-center gap-5 text-center">
         <RoboBee
-          mood={endedNoMoves || summary.accuracy >= 70 ? 'celebrate' : 'happy'}
+          mood={endedNoMoves || hiveLit || summary.accuracy >= 70 ? 'celebrate' : 'happy'}
           streak={summary.bestStreak}
           size={72}
           theme={theme}
@@ -151,7 +155,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
                     : (summary.boardsCleared ?? 0) > 0
                       ? ' · All tiles lit'
                       : ''
-                }`
+                }${bonusText}`
               : `${operationLabel(summary.settings.operation)} · ${summary.settings.cellCount} tiles · ${track.name} · ${summary.settings.bpm} BPM`}
           </p>
         </div>
