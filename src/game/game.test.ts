@@ -661,6 +661,20 @@ test('three themes cycle cleanly, sanitize invalid ids, and define distinct visu
   assert.equal(getComboTier(4, 'aurora').label, 'Shimmer');
 });
 
+test('both title previews can grow past the play size while staying inside the stage', () => {
+  const beat = buildHexClusterLayout(5, 700, 600, 12, true, true);
+  const cross = buildCrossHexLayout(10, 700, 600, 12, true);
+  assert.ok(beat.hexRadius > buildHexClusterLayout(5, 700, 600, 12, true).hexRadius);
+  assert.ok(cross.hexRadius > buildCrossHexLayout(10, 700, 600, 12).hexRadius);
+
+  for (const cell of [...beat.questionCells, ...beat.cells, ...cross.cells]) {
+    for (const { x, y } of cell.vertices) {
+      assert.ok(x >= 12 && x <= 688);
+      assert.ok(y >= 12 && y <= 588);
+    }
+  }
+});
+
 test('cross-number hex layouts are connected, centered, in-bounds, and comfortably sized on mobile', () => {
   for (const size of CROSS_BOARD_SIZES) {
     const layout = buildCrossHexLayout(size, 350, 360, 12);

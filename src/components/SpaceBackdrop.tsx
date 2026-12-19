@@ -1,3 +1,4 @@
+import { paintReef } from './reef';
 import React, { useEffect, useRef } from 'react';
 import { getTheme } from '../game/themes';
 import type { ThemeId } from '../game/types';
@@ -6,6 +7,7 @@ interface SpaceBackdropProps {
   theme?: ThemeId;
   reducedMotion: boolean;
   paused?: boolean;
+  home?: boolean;
   getBeatPulse?: () => number;
 }
 
@@ -80,6 +82,7 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
   theme = 'reef',
   reducedMotion,
   paused = false,
+  home = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const reducedRef = useRef(reducedMotion);
@@ -107,7 +110,7 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
     let width = Math.max(1, window.innerWidth);
     let height = Math.max(1, window.innerHeight);
 
-    const MOTE_COUNT = 34;
+    const MOTE_COUNT = home ? 48 : 34;
     const motes: AmbientMote[] = Array.from({ length: MOTE_COUNT }, (_, i) => {
       const x = Math.random() * width;
       const y = Math.random() * height;
@@ -135,7 +138,7 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
           variant === 0
             ? isStar
               ? 2.8 + (i % 4) * 0.8
-              : 2.2 + (i % 4) * 0.85
+              : (home ? 3 : 2.2) + (i % 4) * (home ? 1.8 : 0.85)
             : isStar
               ? 1.9 + (i % 3) * 0.7
               : 1.3 + (i % 3) * 0.45,
@@ -149,6 +152,10 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
       if (!sCtx) return;
       staticCanvas.width = width;
       staticCanvas.height = height;
+      if (home && theme === 'reef') {
+        paintReef(sCtx, width, height);
+        return;
+      }
 
       const cx = width * 0.5;
       const cy = height * 0.48;
@@ -167,25 +174,14 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
       // Theme-specific atmospheric light layer
       sCtx.save();
       if (bd.ambient === 'caustics') {
-        const rays = [
-          { x: width * 0.22, w: width * 0.14, skew: 0.22, a: 0.04 },
-          { x: width * 0.48, w: width * 0.18, skew: 0.1, a: 0.055 },
-          { x: width * 0.74, w: width * 0.13, skew: -0.14, a: 0.035 },
-        ];
-        for (const ray of rays) {
-          const rg = sCtx.createLinearGradient(ray.x, 0, ray.x + height * ray.skew, height * 0.85);
-          rg.addColorStop(0, `rgba(${bd.rayColors[0]}, ${ray.a})`);
-          rg.addColorStop(0.65, `rgba(${bd.rayColors[1]}, ${(ray.a * 0.25).toFixed(3)})`);
-          rg.addColorStop(1, `rgba(${bd.rayColors[2]}, 0)`);
-          sCtx.fillStyle = rg;
-          sCtx.beginPath();
-          sCtx.moveTo(ray.x - ray.w * 0.4, 0);
-          sCtx.lineTo(ray.x + ray.w * 0.4, 0);
-          sCtx.lineTo(ray.x + ray.w * 1.15 + height * ray.skew, height * 0.9);
-          sCtx.lineTo(ray.x - ray.w * 0.85 + height * ray.skew, height * 0.9);
-          sCtx.closePath();
-          sCtx.fill();
-        }
+        // Pull the same scene into deeper water during play for legible HUD text.
+        paintReef(sCtx, width, height);
+        const shade = sCtx.createLinearGradient(0, 0, 0, height);
+        shade.addColorStop(0, 'rgba(3,16,36,.84)');
+        shade.addColorStop(.5, 'rgba(3,16,36,.54)');
+        shade.addColorStop(1, 'rgba(3,16,36,.38)');
+        sCtx.fillStyle = shade;
+        sCtx.fillRect(0, 0, width, height);
       } else if (bd.ambient === 'sunbeams') {
         // Warm dusk sunburst rays fanning gently from upper hearth + soft ember horizon glow
         const originX = cx;
@@ -282,6 +278,8 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
       glow.addColorStop(1, bd.glowStops[2]);
       sCtx.fillStyle = glow;
       sCtx.fillRect(0, 0, width, height);
+
+      if (home) return;
 
       // Delicate thematic architectural rings & framing geometry
       sCtx.save();
@@ -383,11 +381,17 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
             ctx.strokeStyle = `rgba(${bd.moteOutlineRgb}, ${a})`;
             ctx.lineWidth = 1;
             ctx.stroke();
+            ctx.fillStyle = `rgba(${bd.motePrimaryRgb}, ${m.alpha * twinkle * .16})`;
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(m.x, m.y, m.r * .69, 3.6, 4.65);
+            ctx.strokeStyle = `rgba(255,255,255,${m.alpha * twinkle * 1.7})`;
+            ctx.lineWidth = m.r * .23;
+            ctx.stroke();
           } else {
             ctx.fillStyle =
               i % 2 === 0 ? `rgba(${bd.motePrimaryRgb}, ${a})` : `rgba(${bd.moteSecondaryRgb}, ${a})`;
-            const sz = m.r * 1.4;
-            ctx.fillRect(m.x - sz * 0.5, m.y - sz * 0.5, sz, sz);
+            drawFourPointStar(ctx, m.x, m.y, m.r * 1.25);
           }
         } else if (bd.motes === 'embers') {
           if (m.variant === 0) {
@@ -468,7 +472,7 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
-  }, [theme, reducedMotion, paused]);
+  }, [theme, reducedMotion, paused, home]);
 
   return (
     <canvas

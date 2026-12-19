@@ -1164,7 +1164,8 @@ export function buildCrossHexLayout(
   size: CrossBoardSize,
   width: number,
   height: number,
-  padding = 12
+  padding = 12,
+  fitToBounds = false
 ): CrossHexLayout {
   const coords = CROSS_COORDS[size];
   const cfg = CROSS_BOARD_CONFIG[size];
@@ -1194,7 +1195,7 @@ export function buildCrossHexLayout(
   const availH = Math.max(120, height - padding * 2);
   const radiusByW = availW / (unitSpanX + chassisPad * 2);
   const radiusByH = availH / (unitSpanY + chassisPad * 2);
-  const hexRadius = Math.max(18, Math.min(radiusByW, radiusByH, cfg.maxRadius));
+  const hexRadius = Math.max(18, Math.min(radiusByW, radiusByH, fitToBounds ? Infinity : cfg.maxRadius));
 
   const centerX = width / 2;
   const centerY = height / 2;

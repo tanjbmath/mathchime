@@ -106,7 +106,7 @@ export const PlayHud: React.FC<PlayHudProps> = ({
       data-track-id={activeTrackId}
       data-bpm={activeBpm}
       data-random-track={wasRandomTrack ? 'true' : 'false'}
-      className="w-full max-w-[680px] mx-auto flex flex-col gap-1.5 sm:gap-2 px-3 sm:px-6 safe-pt pointer-events-none select-none"
+      className="game-hud w-full max-w-[680px] mx-auto flex flex-col gap-1.5 sm:gap-2 px-3 sm:px-6 safe-pt pointer-events-none select-none"
     >
       {/* Top compact perimeter cluster */}
       <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1">

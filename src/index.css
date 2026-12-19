@@ -30,24 +30,10 @@
     --text-soft: #d8f1f5;
     --text-muted: #9bc4cf;
     --text-subtle: #85b1bd;
-    --text-on-cta: #1c0b02;
     --text-on-active: #e8fffb;
     --text-on-secondary: #041822;
     --text-preview-idle: #c9fff6;
 
-    --accent-primary: #ff8c42;
-    --accent-primary-hover: #ff9f5e;
-    --accent-primary-border: #ffd2a8;
-    --accent-primary-inset: rgba(255, 245, 232, 0.58);
-    --accent-primary-inset-hover: rgba(255, 248, 238, 0.7);
-    --accent-primary-inset-active: rgba(255, 240, 220, 0.35);
-    --accent-primary-edge: #c24c10;
-    --accent-primary-edge-hover: #cf5314;
-    --accent-primary-edge-active: #a33d0a;
-    --accent-primary-shadow: #752703;
-    --accent-primary-glow: rgba(255, 140, 66, 0.28);
-    --accent-primary-glow-hover: rgba(255, 140, 66, 0.38);
-    --accent-primary-glow-active: rgba(255, 140, 66, 0.22);
 
     --accent-secondary: #6fffe9;
     --accent-secondary-hover: #d4fff8;
@@ -103,24 +89,10 @@
     --text-soft: #ffe8cf;
     --text-muted: #d9a998;
     --text-subtle: #c49282;
-    --text-on-cta: #1c0a02;
     --text-on-active: #fff5d6;
     --text-on-secondary: #122138;
     --text-preview-idle: #ffe8b8;
 
-    --accent-primary: #ffb703;
-    --accent-primary-hover: #ffc83d;
-    --accent-primary-border: #fff0b3;
-    --accent-primary-inset: rgba(255, 250, 224, 0.66);
-    --accent-primary-inset-hover: rgba(255, 252, 236, 0.78);
-    --accent-primary-inset-active: rgba(255, 244, 200, 0.4);
-    --accent-primary-edge: #c96f08;
-    --accent-primary-edge-hover: #d97a0b;
-    --accent-primary-edge-active: #a35704;
-    --accent-primary-shadow: #6e3302;
-    --accent-primary-glow: rgba(255, 183, 3, 0.3);
-    --accent-primary-glow-hover: rgba(255, 183, 3, 0.42);
-    --accent-primary-glow-active: rgba(255, 183, 3, 0.24);
 
     --accent-secondary: #7ae5ff;
     --accent-secondary-hover: #ccf4ff;
@@ -170,24 +142,10 @@
     --text-soft: #e6deff;
     --text-muted: #b8add9;
     --text-subtle: #9e92c7;
-    --text-on-cta: #061c17;
     --text-on-active: #e0fff5;
     --text-on-secondary: #12092e;
     --text-preview-idle: #e2d6ff;
 
-    --accent-primary: #5ef2c8;
-    --accent-primary-hover: #85f7d7;
-    --accent-primary-border: #d6fff3;
-    --accent-primary-inset: rgba(235, 255, 249, 0.68);
-    --accent-primary-inset-hover: rgba(244, 255, 252, 0.8);
-    --accent-primary-inset-active: rgba(214, 255, 242, 0.4);
-    --accent-primary-edge: #1fa37d;
-    --accent-primary-edge-hover: #26b88e;
-    --accent-primary-edge-active: #168263;
-    --accent-primary-shadow: #0a4a38;
-    --accent-primary-glow: rgba(94, 242, 200, 0.28);
-    --accent-primary-glow-hover: rgba(94, 242, 200, 0.4);
-    --accent-primary-glow-active: rgba(94, 242, 200, 0.22);
 
     --accent-secondary: #c7b0ff;
     --accent-secondary-hover: #ece3ff;
@@ -263,62 +221,6 @@
   paint-order: stroke fill;
   -webkit-text-stroke: 2.5px var(--stroke-dark-sm);
   text-shadow: 0 2px 6px var(--stroke-shadow);
-}
-
-/* Tactile beveled primary CTA button */
-.hive-cta {
-  background-color: var(--accent-primary);
-  color: var(--text-on-cta);
-  border: 2px solid var(--accent-primary-border);
-  box-shadow:
-    inset 0 3px 0 var(--accent-primary-inset),
-    inset 0 -4px 0 var(--accent-primary-edge),
-    0 5px 0 var(--accent-primary-shadow),
-    0 12px 26px var(--accent-primary-glow);
-  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 110ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 110ms ease;
-}
-
-.hive-cta:hover {
-  background-color: var(--accent-primary-hover);
-  transform: translateY(-1px);
-  box-shadow:
-    inset 0 3px 0 var(--accent-primary-inset-hover),
-    inset 0 -4px 0 var(--accent-primary-edge-hover),
-    0 6px 0 var(--accent-primary-shadow),
-    0 16px 30px var(--accent-primary-glow-hover);
-}
-
-.hive-cta:active {
-  transform: translateY(3px);
-  box-shadow:
-    inset 0 2px 0 var(--accent-primary-inset-active),
-    inset 0 -2px 0 var(--accent-primary-edge-active),
-    0 2px 0 var(--accent-primary-shadow),
-    0 6px 14px var(--accent-primary-glow-active);
-}
-
-/* Beveled secondary button */
-.hive-btn-secondary {
-  background-color: var(--bg-btn);
-  color: var(--text-primary);
-  border: 1.5px solid var(--border-btn);
-  box-shadow:
-    inset 0 1px 0 var(--bg-btn-inset),
-    0 3px 0 var(--bg-btn-shadow);
-  transition: transform 110ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 120ms ease,
-    background-color 120ms ease;
-}
-
-.hive-btn-secondary:hover {
-  background-color: var(--bg-btn-hover);
-  border-color: var(--border-btn-hover);
-}
-
-.hive-btn-secondary:active {
-  transform: translateY(2px);
 }
 
 /* Solid tinted recessed modal surface (no backdrop-filter over canvas) */

@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { POINTY_HEX_CLIP_PATH, buildHexClusterLayout } from '../game/hex';
+import { createTileGlass, drawHitFlare, showcaseGleam } from './tileGlass';
 import { getComboTier } from '../game/rules';
 import { getTheme, type SparkShape, type ThemeDefinition } from '../game/themes';
 import {
@@ -94,6 +95,7 @@ interface Spark {
 }
 
 interface HexShockwave {
+  hit: boolean;
   active: boolean;
   cx: number;
   cy: number;
@@ -234,9 +236,10 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           size.width,
           size.height,
           size.width < 340 ? 6 : 12,
-          includeQuestionSlots
+          includeQuestionSlots,
+          interactiveMode === 'showcase'
         ),
-      [cellCount, size.width, size.height, includeQuestionSlots]
+      [cellCount, size.width, size.height, includeQuestionSlots, interactiveMode]
     );
 
     // Mutable animation refs so 60fps loop never triggers React re-renders
@@ -335,6 +338,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
         cx: 0,
         cy: 0,
         startR: 30,
+        hit: false,
         endR: 120,
         age: 0,
         delay: 0,
@@ -385,6 +389,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
     const popupCursorRef = useRef(0);
 
     const spawnRipple = (cx: number, cy: number, color: string, duration = 0.58) => {
+      if (stateRef.current.reducedMotion) return;
       const pool = ripplesRef.current;
       const r = pool[rippleCursorRef.current % pool.length];
       rippleCursorRef.current++;
@@ -403,7 +408,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
       startR: number,
       endR: number,
       color: string,
-      opts?: { duration?: number; delay?: number; lineWidth?: number; rotation?: number }
+      opts?: { duration?: number; delay?: number; lineWidth?: number; rotation?: number; hit?: boolean }
     ) => {
       if (stateRef.current.reducedMotion) return;
       const pool = shockwavesRef.current;
@@ -412,6 +417,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
       sw.active = true;
       sw.cx = cx;
       sw.cy = cy;
+      sw.hit = opts?.hit ?? false;
       sw.startR = startR;
       sw.endR = endR;
       sw.age = 0;
@@ -490,6 +496,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
         shapes?: readonly SparkShape[];
         gravity?: number;
         sizeScale?: number;
+        spawnRadius?: number;
         lifeScale?: number;
       }
     ) => {
@@ -516,8 +523,9 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
                   ? speedMin * (0.55 + Math.random() * 0.65)
                   : speedMin + Math.random() * (speedMax - speedMin);
         s.active = true;
-        s.x = cx + Math.cos(angle) * (10 + Math.random() * 8);
-        s.y = cy + Math.sin(angle) * (10 + Math.random() * 8);
+        const spawnRadius = (opts?.spawnRadius ?? 10) + Math.random() * 8;
+        s.x = cx + Math.cos(angle) * spawnRadius;
+        s.y = cy + Math.sin(angle) * spawnRadius;
         s.vx = Math.cos(angle) * speed;
         s.vy =
           Math.sin(angle) * speed +
@@ -622,6 +630,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           // Crisp expanding hex shockwave(s) centered on tapped tile
           const r0 = cell.radius * 0.92;
           spawnShockwave(cell.cx, cell.cy, r0, cell.radius * (2.2 + tier * 0.32), tierInfo.primary, {
+            hit: true,
             duration: 0.48 + tier * 0.04,
             lineWidth: 3.4 + tier * 0.55,
           });
@@ -690,6 +699,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
                 ? th.fx.shapesTier1
                 : th.fx.shapesTier2;
           spawnSparks(cell.cx, cell.cy, count, palette, {
+            spawnRadius: cell.radius * 0.6,
             speedMin: 80 + tier * 14,
             speedMax: 195 + tier * 36,
             shapes,
@@ -844,6 +854,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+      const drawGlass = createTileGlass(ctx);
 
       const baseCanvas = document.createElement('canvas');
       const baseCtx = baseCanvas.getContext('2d');
@@ -981,7 +992,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
 
         const rawDt = (ts - lastTs) / 1000;
         lastTs = ts;
-        const dt = Math.min(Math.max(rawDt, 0), 0.05);
+        const dt = st.paused ? 0 : Math.min(Math.max(rawDt, 0), 0.05);
         const lay = st.layout;
         const reduced = st.reducedMotion;
 
@@ -1345,21 +1356,10 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           ctx.fillStyle = qGrad;
           ctx.fill();
 
-          // Glossy upper meniscus highlight
-          const qv0 = innerVerts[0];
-          const qv1 = innerVerts[1];
-          const qv3 = innerVerts[3];
-          const qv4 = innerVerts[4];
-          const qv5 = innerVerts[5];
-          ctx.beginPath();
-          ctx.moveTo(qv4.x + (qv3.x - qv4.x) * 0.34, qv4.y + (qv3.y - qv4.y) * 0.34);
-          ctx.lineTo(qv4.x, qv4.y);
-          ctx.lineTo(qv5.x, qv5.y);
-          ctx.lineTo(qv0.x, qv0.y);
-          ctx.lineTo(qv0.x + (qv1.x - qv0.x) * 0.34, qv0.y + (qv1.y - qv0.y) * 0.34);
-          ctx.closePath();
-          ctx.fillStyle = qp.meniscus;
-          ctx.fill();
+          const qGleam = isShowcase
+            ? showcaseGleam(animTime, qCell.cx / lay.width, qCell.cy / lay.height)
+            : isActiveSlot && hasVal ? beatFloat % 1 : 0;
+          drawGlass(qCell.cx, qCell.cy, qCell.radius, qp.meniscus, reduced ? 0 : qGleam, 1);
 
           // Inner facet seam trim
           tracePoly(ctx, innerVerts);
@@ -1444,7 +1444,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           const isRevealRight =
             (st.outcome === 'wrong' || st.outcome === 'missed') && st.revealCorrectIndex === i;
 
-          const sq = reduced ? Math.max(0, squash[i] * 0.4) : squash[i];
+          const sq = reduced ? 0 : squash[i];
           const sh = reduced ? 0 : Math.sin(shake[i] * Math.PI * 5) * shake[i] * 4.5;
 
           // Subtle scale: equal pulse on beats 4 & 5, gentle ripple swell, crisp inward squash on tap
@@ -1468,21 +1468,15 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           // Determine facet palette — strictly identical for all tiles while answering!
           const ap = ar.answer;
           const idleGlow = isShowcase ? 0.5 + 0.5 * Math.sin(animTime * 1.4 + i * 0.7) : 0;
-          const aFac = isShowcase
-            ? idleGlow > 0.5
-              ? ap.showcaseA
-              : ap.showcaseB
-            : isTappedCorrect
-              ? ap.correct
-              : isTappedWrong
-                ? ap.wrong
+          const aFac = isTappedCorrect
+            ? ap.correct
+            : isTappedWrong
+              ? ap.wrong
+              : isShowcase
+                ? idleGlow > 0.5 ? ap.showcaseA : ap.showcaseB
                 : isAnswer
-                  ? equalAnswerPulse > 0.55
-                    ? ap.answerHigh
-                    : ap.answerLow
-                  : hasChoices
-                    ? ap.preview
-                    : ap.waiting;
+                  ? equalAnswerPulse > 0.55 ? ap.answerHigh : ap.answerLow
+                  : hasChoices ? ap.preview : ap.waiting;
           let bevelTop = aFac.bevelTop;
           const bevelMid = aFac.bevelMid;
           let bevelBot = aFac.bevelBot;
@@ -1535,22 +1529,6 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           ctx.fillStyle = grad;
           ctx.fill();
 
-          // Upper glossy honey-glass meniscus highlight polygon (no ctx.clip overhead)
-          const v0 = innerVerts[0];
-          const v1 = innerVerts[1];
-          const v3 = innerVerts[3];
-          const v4 = innerVerts[4];
-          const v5 = innerVerts[5];
-          ctx.beginPath();
-          ctx.moveTo(v4.x + (v3.x - v4.x) * 0.34, v4.y + (v3.y - v4.y) * 0.34);
-          ctx.lineTo(v4.x, v4.y);
-          ctx.lineTo(v5.x, v5.y);
-          ctx.lineTo(v0.x, v0.y);
-          ctx.lineTo(v0.x + (v1.x - v0.x) * 0.34, v0.y + (v1.y - v0.y) * 0.34);
-          ctx.closePath();
-          ctx.fillStyle = ap.meniscus;
-          ctx.fill();
-
           // Traveling ripple wash inside the translucent tile
           if (rp.energy > 0.04) {
             tracePoly(ctx, innerVerts);
@@ -1559,6 +1537,12 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
             ctx.fill();
             ctx.globalAlpha = 1;
           }
+
+          // A single sweep clock for every choice avoids suggesting an answer.
+          const gleam = isShowcase
+            ? showcaseGleam(animTime, cell.cx / lay.width, cell.cy / lay.height)
+            : isAnswer ? beatFloat % 1 : 0;
+          drawGlass(cell.cx, cell.cy, cell.radius, ap.meniscus, reduced ? 0 : gleam, 0.7 + combo.tier * 0.12);
 
           // Subtle hover lift
           if (isHovered) {
@@ -1596,7 +1580,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           }
 
           // Center decorative micro-node on idle/showcase tiles
-          if (isShowcase) {
+          if (isShowcase && !hasChoices) {
             ctx.save();
             ctx.globalAlpha = 0.28 + 0.16 * Math.sin(animTime * 2 + i);
             tracePoly(ctx, cell.vertices, 0.24, cell.cx, cell.cy);
@@ -1609,7 +1593,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           // Big, crisp, easy-to-read answer number
           if (st.choices !== null && st.choices[i] !== undefined) {
             const label = String(st.choices[i]);
-            const pop = popInRef.current;
+            const pop = reduced ? 1 : popInRef.current;
             const popScale =
               pop >= 1
                 ? 1
@@ -1929,6 +1913,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
             continue;
           }
           const eased = 1 - Math.pow(1 - t, 3);
+          if (sw.hit && !reduced) drawHitFlare(ctx, sw.cx, sw.cy, lay.hexRadius, t, sw.color);
           const rNow = sw.startR + (sw.endR - sw.startR) * eased;
           const alpha = (1 - t) * (1 - t * 0.35);
 
@@ -2403,6 +2388,8 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
       <div
         ref={containerRef}
         data-testid="honeycomb-arena"
+        role={interactiveMode === 'showcase' ? 'group' : undefined}
+        aria-label={interactiveMode === 'showcase' ? `Try ${questionSlots.join(' ')}` : undefined}
         data-theme={theme}
         data-cell-count={cellCount}
         data-has-question-slots={layout.questionCells.length === 3 ? 'true' : 'false'}
@@ -2415,6 +2402,12 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           className="absolute inset-0 w-full h-full pointer-events-none"
           aria-hidden="true"
         />
+
+        {interactiveMode === 'showcase' && (
+          <span role="status" className="sr-only">
+            {outcome === 'correct' ? 'Correct!' : outcome === 'wrong' ? 'Try again' : ''}
+          </span>
+        )}
 
         {/* Non-interactive DOM anchors over the 3 reserved question tiles (never focusable buttons) */}
         {layout.questionCells.map((qCell) => {
@@ -2446,12 +2439,9 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
         {/* Exact hex-clipped native buttons for answer tiles only (crisp accessibility & touch) */}
         {layout.cells.map((cell) => {
           const val = choices !== null ? choices[cell.index] : undefined;
-          const label =
-            interactiveMode === 'showcase'
-              ? `Tile ${cell.index + 1}`
-              : val !== undefined
-                ? `Answer ${val}, tile ${cell.index + 1}`
-                : `Tile ${cell.index + 1}`;
+          const label = val === undefined
+            ? `Tile ${cell.index + 1}`
+            : `Answer ${val}, tile ${cell.index + 1}`;
           const btnW = layout.hexWidth;
           const btnH = layout.hexHeight;
 
@@ -2464,7 +2454,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
               data-cell-index={cell.index}
               data-choice={val !== undefined ? String(val) : ''}
               aria-label={label}
-              tabIndex={interactiveMode === 'play' ? 0 : -1}
+              tabIndex={interactiveMode === 'play' || (!paused && val !== undefined) ? 0 : -1}
               onPointerEnter={() => setHoveredIndex(cell.index)}
               onPointerLeave={() =>
                 setHoveredIndex((prev) => (prev === cell.index ? null : prev))
@@ -2472,7 +2462,9 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
               onFocus={() => setFocusedIndex(cell.index)}
               onBlur={() => setFocusedIndex((prev) => (prev === cell.index ? null : prev))}
               onPointerDown={(e) => {
-                if (disabled) return;
+                // Let a swipe cancel the browser click on the mode carousel.
+                // Keep latency-sensitive in-game taps on pointerdown.
+                if (disabled || interactiveMode === 'showcase') return;
                 if (e.button !== 0 && e.pointerType === 'mouse') return;
                 lastPointerDownRef.current = performance.now();
                 onCellTap(cell.index);
@@ -2480,7 +2472,7 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
               onClick={() => {
                 if (disabled) return;
                 // Avoid double-triggering after pointerdown; still handles keyboard Enter/Space & synthetic clicks
-                if (performance.now() - lastPointerDownRef.current < 320) return;
+                if (interactiveMode === 'play' && performance.now() - lastPointerDownRef.current < 320) return;
                 onCellTap(cell.index);
               }}
               className="absolute border-0 p-0 bg-transparent focus-visible:outline-none disabled:cursor-default"

@@ -169,19 +169,10 @@ export interface ThemeDefinition {
     needle: string;
   };
   emblem: {
-    frameFill: string;
-    frameStroke: string;
-    ringStops: readonly [string, string, string];
-    ringStroke: string;
-    innerStops: readonly [string, string];
-    innerStroke: string;
-    bars: readonly [string, string, string, string, string];
-    waveStroke: string;
-    tideFill: string;
-    chimeFill: string;
-    wordStroke: string;
-    underlineStroke: string;
-    dotFill: string;
+    tide: readonly [string, string, string, string];
+    chime: readonly [string, string, string, string];
+    outline: string;
+    star: string;
   };
   companion: {
     bellStops: readonly [string, string, string];
@@ -341,19 +332,10 @@ export const REEF_THEME: ThemeDefinition = {
     needle: '#fffaf2',
   },
   emblem: {
-    frameFill: '#062030',
-    frameStroke: '#6fffe9',
-    ringStops: ['#a8fff2', '#26b8b0', '#0b4f5a'],
-    ringStroke: '#041922',
-    innerStops: ['#125563', '#041c24'],
-    innerStroke: '#9ef7ea',
-    bars: ['#7be8dc', '#7be8dc', '#e8fffc', '#ff9f5a', '#ffd86b'],
-    waveStroke: '#6fffe9',
-    tideFill: '#f4fbfc',
-    chimeFill: '#ff944d',
-    wordStroke: '#041520',
-    underlineStroke: '#6fffe9',
-    dotFill: '#ffd86b',
+    tide: ['#fff', '#efffff', '#6fffe9', '#1096a4'],
+    chime: ['#fff6ac', '#ffe450', '#ff944d', '#f56625'],
+    outline: '#041520',
+    star: '#ffd86b',
   },
   companion: {
     bellStops: ['#ffd7b0', '#ff8c42', '#b03e0c'],
@@ -513,19 +495,10 @@ export const EMBER_THEME: ThemeDefinition = {
     needle: '#fffaf0',
   },
   emblem: {
-    frameFill: '#240b10',
-    frameStroke: '#ffb703',
-    ringStops: ['#ffe999', '#e86f1c', '#6e2107'],
-    ringStroke: '#1a0609',
-    innerStops: ['#4d1e12', '#170609'],
-    innerStroke: '#ffd699',
-    bars: ['#7ae5ff', '#7ae5ff', '#fff6d6', '#ff8c38', '#ffe066'],
-    waveStroke: '#ffb703',
-    tideFill: '#fff6eb',
-    chimeFill: '#ffb703',
-    wordStroke: '#1a0508',
-    underlineStroke: '#ff7b29',
-    dotFill: '#7ae5ff',
+    tide: ['#fff', '#efffff', '#8fefff', '#318fce'],
+    chime: ['#fff6ac', '#ffe450', '#ffb703', '#f56625'],
+    outline: '#1a0508',
+    star: '#7ae5ff',
   },
   companion: {
     bellStops: ['#fff0a6', '#ffb703', '#c2410c'],
@@ -685,19 +658,10 @@ export const AURORA_THEME: ThemeDefinition = {
     needle: '#fffdf8',
   },
   emblem: {
-    frameFill: '#140c33',
-    frameStroke: '#5ef2c8',
-    ringStops: ['#e6dcff', '#7d5ce0', '#2b1866'],
-    ringStroke: '#0a061c',
-    innerStops: ['#2e1f63', '#0c0721'],
-    innerStroke: '#d4c2ff',
-    bars: ['#c7b0ff', '#c7b0ff', '#f4f0ff', '#5ef2c8', '#ffe680'],
-    waveStroke: '#5ef2c8',
-    tideFill: '#f4f0ff',
-    chimeFill: '#5ef2c8',
-    wordStroke: '#0a061c',
-    underlineStroke: '#c7b0ff',
-    dotFill: '#ffe680',
+    tide: ['#fff', '#f4f0ff', '#d1b8ff', '#7d5ce0'],
+    chime: ['#f1fffc', '#b4fff7', '#5ef2c8', '#11a9b9'],
+    outline: '#0a061c',
+    star: '#ffe680',
   },
   companion: {
     bellStops: ['#f2ebff', '#9b7ef2', '#42288a'],

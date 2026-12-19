@@ -1216,7 +1216,7 @@ export default function App() {
   // Global keyboard bindings: 1–7 answer, arrows mode switch, H hint, Enter/Space start/replay, P/Esc pause, M mute, T theme
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
       const key = e.key;
       const state = gameStateRef.current;
 
@@ -1416,6 +1416,7 @@ export default function App() {
   return (
     <div className="relative w-full min-h-[100dvh] bg-[var(--bg-void)] text-[var(--text-primary)] overflow-x-hidden">
       <SpaceBackdrop
+        home={gameState === 'title'}
         theme={theme}
         reducedMotion={reducedMotion}
         paused={gameState === 'paused' || gameState === 'gameover'}

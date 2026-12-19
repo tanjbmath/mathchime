@@ -1,132 +1,67 @@
-import React, { useId } from 'react';
+import { useId } from 'react';
 import { getTheme } from '../game/themes';
 import type { ThemeId } from '../game/types';
 
-interface TitleEmblemProps {
-  theme?: ThemeId;
-  compact?: boolean;
+// Draw the lettering as paths so the offline game needs no font downloads.
+const letters = {
+  T: 'M0 0H44V14H30V53H14V14H0Z',
+  I: 'M0 0H17V53H0Z',
+  D: 'M0 0H19Q46 0 46 26Q46 53 19 53H0ZM16 14V39H19Q30 39 30 26Q30 14 19 14Z',
+  E: 'M0 0H40V13H16V20H36V32H16V40H40V53H0Z',
+  C: 'M44 9L34 19Q29 14 24 14C12 14 12 39 24 39Q30 39 35 33L45 43C31 62 0 55 0 27C0 -1 28 -8 44 9Z',
+  H: 'M0 0H16V19H30V0H46V53H30V33H16V53H0Z',
+  M: 'M0 0H17L28 20L39 0H56V53H41V25L30 43H26L15 25V53H0Z',
+};
+
+interface Props {
+  theme: ThemeId;
   className?: string;
 }
 
-/**
- * Bespoke inline SVG emblem and wordmark for Tide Chime.
- * Uses zero external fonts so it looks crisp and identical offline and online.
- */
-export const TitleEmblem: React.FC<TitleEmblemProps> = ({
-  theme = 'reef',
-  compact = false,
-  className = '',
-}) => {
-  const uid = useId().replace(/:/g, '');
-  const ringGrad = `tc-ring-${uid}`;
-  const innerGrad = `tc-inner-${uid}`;
-  const em = getTheme(theme).emblem;
+export function TitleEmblem({ theme, className }: Props) {
+  const id = useId();
+  const { tide, chime, star, outline } = getTheme(theme).emblem;
 
   return (
-    <div className={`flex items-center ${compact ? 'gap-2' : 'gap-3'} ${className}`}>
-      <svg
-        viewBox="0 0 64 64"
-        width={compact ? 34 : 56}
-        height={compact ? 34 : 56}
-        aria-hidden="true"
-        className="shrink-0"
-      >
-        <defs>
-          <linearGradient id={ringGrad} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor={em.ringStops[0]} />
-            <stop offset="52%" stopColor={em.ringStops[1]} />
-            <stop offset="100%" stopColor={em.ringStops[2]} />
+    <svg viewBox="0 0 480 96" className={className} role="img" aria-label="Tide Chime"
+      strokeLinejoin="round" strokeLinecap="round">
+      <defs>
+        {[tide, chime].map(([top, shine, mid, bottom], i) => (
+          <linearGradient key={i} id={id + i} x2="0" y2="1">
+            <stop stopColor={top} />
+            <stop offset=".42" stopColor={shine} />
+            <stop offset=".44" stopColor={mid} />
+            <stop offset="1" stopColor={bottom} />
           </linearGradient>
-          <linearGradient id={innerGrad} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={em.innerStops[0]} />
-            <stop offset="100%" stopColor={em.innerStops[1]} />
-          </linearGradient>
-        </defs>
-        <polygon
-          points="32,2 58,17 58,47 32,62 6,47 6,17"
-          fill={em.frameFill}
-          stroke={em.frameStroke}
-          strokeWidth="2.2"
-          strokeLinejoin="round"
-        />
-        <polygon
-          points="32,8 52.5,20 52.5,44 32,56 11.5,44 11.5,20"
-          fill={`url(#${ringGrad})`}
-          stroke={em.ringStroke}
-          strokeWidth="2"
-          strokeLinejoin="round"
-        />
-        <polygon
-          points="32,14 47.5,23 47.5,41 32,50 16.5,41 16.5,23"
-          fill={`url(#${innerGrad})`}
-          stroke={em.innerStroke}
-          strokeWidth="1.2"
-          strokeOpacity="0.6"
-        />
-        <rect x="20.5" y="30" width="3.4" height="10" rx="1.6" fill={em.bars[0]} />
-        <rect x="25.4" y="25" width="3.4" height="15" rx="1.6" fill={em.bars[1]} />
-        <rect x="30.3" y="21" width="3.4" height="19" rx="1.6" fill={em.bars[2]} />
-        <rect x="35.2" y="25.5" width="3.4" height="14.5" rx="1.6" fill={em.bars[3]} />
-        <rect x="40.1" y="25.5" width="3.4" height="14.5" rx="1.6" fill={em.bars[4]} />
-        <path
-          d="M19.5 43.2 Q25.5 40.5 32 43.2 T44.5 43.2"
-          fill="none"
-          stroke={em.waveStroke}
-          strokeWidth="1.4"
-          strokeLinecap="round"
-          strokeOpacity="0.72"
-        />
-      </svg>
-
-      <div className="flex flex-col leading-none">
-        <svg
-          viewBox="0 0 286 52"
-          width={compact ? 158 : 268}
-          height={compact ? 29 : 49}
-          role="img"
-          aria-label="Tide Chime"
-          className="overflow-visible"
-        >
-          <text
-            x="0"
-            y="41"
-            fontFamily="var(--font-arcade)"
-            fontWeight="900"
-            fontSize="43"
-            letterSpacing="2"
-            fill={em.tideFill}
-            stroke={em.wordStroke}
-            strokeWidth="7"
-            strokeLinejoin="round"
-            style={{ paintOrder: 'stroke fill' }}
-          >
-            TIDE
-          </text>
-          <text
-            x="118"
-            y="41"
-            fontFamily="var(--font-arcade)"
-            fontWeight="900"
-            fontSize="43"
-            letterSpacing="2"
-            fill={em.chimeFill}
-            stroke={em.wordStroke}
-            strokeWidth="7"
-            strokeLinejoin="round"
-            style={{ paintOrder: 'stroke fill' }}
-          >
-            CHIME
-          </text>
-          <path
-            d="M120 48 Q154 44.5 188 48 T268 48"
-            fill="none"
-            stroke={em.underlineStroke}
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          <circle cx="275" cy="48" r="2.2" fill={em.dotFill} />
-        </svg>
-      </div>
-    </div>
+        ))}
+        <g id={id + 'tide'}>
+          <path d={letters.T} transform="translate(32 18) rotate(-5)" />
+          <path d={letters.I} transform="translate(83 14) rotate(-3)" />
+          <path d={letters.D} transform="translate(108 12) rotate(-2)" fillRule="evenodd" />
+          <path d={letters.E} transform="translate(161 10)" />
+        </g>
+        <g id={id + 'chime'}>
+          <path d={letters.C} transform="translate(219 9)" />
+          <path d={letters.H} transform="translate(270 9) rotate(1)" />
+          <path d={letters.I} transform="translate(324 10) rotate(2)" />
+          <path d={letters.M} transform="translate(349 11) rotate(3)" />
+          <path d={letters.E} transform="translate(413 15) rotate(5)" />
+        </g>
+        <path id={id + 'star'} d="M0 -14Q1 -1 10 0Q1 1 0 14Q-1 1 -10 0Q-1 -1 0 -14" />
+      </defs>
+      {['tide', 'chime'].map((word, i) => (
+        <g key={word} transform="skewX(-5) translate(4 0)">
+          <use href={'#' + id + word} stroke={outline} strokeWidth="15" transform="translate(0 6)" />
+          <use href={'#' + id + word} stroke={outline} strokeWidth="14" />
+          <use href={'#' + id + word} stroke={i ? chime[3] : tide[3]} strokeWidth="4" transform="translate(0 4)" />
+          <use href={'#' + id + word} stroke={i ? chime[0] : tide[0]} strokeWidth="3" fill={`url(#${id}${i})`} />
+        </g>
+      ))}
+      <use href={'#' + id + 'star'} x="14" y="46" fill={star} />
+      <use href={'#' + id + 'star'} x="468" y="32" fill={tide[2]} />
+      <use href={'#' + id + 'star'} transform="translate(397 16) scale(.78)" fill="white" />
+      <use href={'#' + id + 'star'} transform="translate(66 19) scale(.7)" fill="white" />
+      <path d="M134 87Q186 70 249 81T353 80Q305 97 242 87T134 87" fill={tide[2]} />
+    </svg>
   );
-};
+}

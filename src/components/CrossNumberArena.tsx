@@ -17,6 +17,7 @@ import {
 } from '../game/cross';
 import { POINTY_HEX_CLIP_PATH } from '../game/hex';
 import { operationSymbol } from '../game/questions';
+import { createTileGlass, drawHitFlare, showcaseGleam } from './tileGlass';
 import { getComboTier } from '../game/rules';
 import { getTheme, type ThemeDefinition, type TileFacetPalette } from '../game/themes';
 import {
@@ -399,7 +400,8 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           size,
           box.width,
           box.height,
-          interactiveMode === 'showcase' ? 8 : box.width < 360 ? 6 : 10
+          interactiveMode === 'showcase' ? 8 : box.width < 360 ? 6 : 10,
+          interactiveMode === 'showcase'
         ),
       [size, box.width, box.height, interactiveMode]
     );
@@ -766,6 +768,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           }
 
           // Sequential axis-locked node blooms
+          if (opts.reduced) return;
           const cc = lay.cells[cellIdx];
           spawnBloom({
             x: cc.cx,
@@ -780,24 +783,24 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           });
         });
 
-        // 3. Intersection node super-bloom when crossing an earlier solved line
-        for (const sharedIdx of opts.sharedIndices) {
-          const sc = lay.cells[sharedIdx];
-          if (!sc) continue;
-          spawnBloom({
-            x: sc.cx,
-            y: sc.cy,
-            startR: lay.hexRadius * 0.36,
-            endR: lay.hexRadius * 2.1,
-            delay: 0.08,
-            duration: 0.82,
-            color: th.arena.tier0PopupColor,
-            secondary: primary,
-            isIntersection: true,
-          });
-        }
-
         if (!opts.reduced) {
+          // 3. Intersection node super-bloom when crossing an earlier solved line
+          for (const sharedIdx of opts.sharedIndices) {
+            const sc = lay.cells[sharedIdx];
+            if (!sc) continue;
+            spawnBloom({
+              x: sc.cx,
+              y: sc.cy,
+              startR: lay.hexRadius * 0.36,
+              endR: lay.hexRadius * 2.1,
+              delay: 0.08,
+              duration: 0.82,
+              color: th.arena.tier0PopupColor,
+              secondary: primary,
+              isIntersection: true,
+            });
+          }
+
           // 4. Perpendicular directional wavefront gates (full-span when straight, paired per segment when turning)
           const gatePairs = opts.isShowcase ? 1 : tierBoost >= 2 || isCrossing ? 2 : 1;
           for (let g = 0; g < gatePairs; g++) {
@@ -998,7 +1001,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
         // 8. Board clear diagonal lattice sweep
         if (opts.isBoardClear) {
           sweepRef.current = {
-            active: true,
+            active: !opts.reduced,
             age: 0,
             duration: 0.7,
             color: primary,
@@ -1063,7 +1066,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           const lay = stateRef.current.layout;
           const th = getTheme(stateRef.current.theme);
           sweepRef.current = {
-            active: true,
+            active: !stateRef.current.reducedMotion,
             age: 0,
             duration: 0.62,
             color: th.arena.rippleDefault,
@@ -1343,6 +1346,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+      const drawGlass = createTileGlass(ctx);
 
       const baseCanvas = document.createElement('canvas');
       const baseCtx = baseCanvas.getContext('2d');
@@ -1423,7 +1427,6 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
         radius: number,
         vertices: HexPoint[],
         fac: TileFacetPalette,
-        meniscus: string,
         gradId: string
       ) => {
         const outerVerts = scaleVertices(vertices, cx, cy, 0.945);
@@ -1460,22 +1463,6 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
         }
         tracePoly(ctx, innerVerts);
         ctx.fillStyle = grad;
-        ctx.fill();
-
-        // Glossy upper meniscus highlight polygon
-        const v0 = innerVerts[0];
-        const v1 = innerVerts[1];
-        const v3 = innerVerts[3];
-        const v4 = innerVerts[4];
-        const v5 = innerVerts[5];
-        ctx.beginPath();
-        ctx.moveTo(v4.x + (v3.x - v4.x) * 0.34, v4.y + (v3.y - v4.y) * 0.34);
-        ctx.lineTo(v4.x, v4.y);
-        ctx.lineTo(v5.x, v5.y);
-        ctx.lineTo(v0.x, v0.y);
-        ctx.lineTo(v0.x + (v1.x - v0.x) * 0.34, v0.y + (v1.y - v0.y) * 0.34);
-        ctx.closePath();
-        ctx.fillStyle = meniscus;
         ctx.fill();
 
         return innerVerts;
@@ -1524,7 +1511,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           draggingRef.current.active ||
           dealProgressRef.current < 1 ||
           sweepRef.current.active ||
-          st.hintPath !== null ||
+          (!reduced && st.hintPath !== null) ||
           beamsRef.current.some((b) => b.active) ||
           gatesRef.current.some((g) => g.active) ||
           lancesRef.current.some((l) => l.active) ||
@@ -1700,7 +1687,6 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             cell.radius,
             cell.vertices,
             fac,
-            meniscus,
             `c${i}:${isSelected ? 's' : isSolved ? 'k' : wrong > 0.15 ? 'w' : isAim ? 'a' : 'b'}`
           );
 
@@ -1725,11 +1711,11 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             ctx.fill();
           }
 
-          // Diagonal sheen flash right after completing a cross
+          // A brief color wash travels along the newly completed equation.
           if (flash > 0.04) {
             tracePoly(ctx, innerVerts);
             ctx.fillStyle = '#ffffff';
-            ctx.globalAlpha = dealAlpha * flash * 0.42;
+            ctx.globalAlpha = dealAlpha * flash * 0.26;
             ctx.fill();
             ctx.globalAlpha = dealAlpha;
           }
@@ -1740,6 +1726,12 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             ctx.fill();
             ctx.globalAlpha = dealAlpha;
           }
+
+          const gleam = flash > 0 ? 1 - flash
+            : st.interactiveMode === 'showcase'
+              ? showcaseGleam(animTime, cell.cx / lay.width, cell.cy / lay.height)
+              : 0;
+          drawGlass(cell.cx, cell.cy, cell.radius, meniscus, reduced ? 0 : gleam, 0.9 + combo.tier * 0.15);
 
           // Inner facet border highlight
           tracePoly(ctx, innerVerts);
@@ -2124,7 +2116,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             b.active = false;
             continue;
           }
-          const headT = Math.min(1, p / 0.26);
+          const headT = reduced ? 1 : Math.min(1, p / 0.26);
           const fade = p < 0.26 ? 1 : Math.pow(1 - (p - 0.26) / 0.74, 1.45);
           const inSeg2 = headT > 0.5;
           const t1 = Math.min(1, headT * 2);
@@ -2133,7 +2125,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           const ey = inSeg2 ? b.y1 + (b.y2 - b.y1) * t2 : b.y0 + (b.y1 - b.y0) * t1;
           const segDx = inSeg2 ? b.x2 - b.x1 : b.x1 - b.x0;
           const segDy = inSeg2 ? b.y2 - b.y1 : b.y1 - b.y0;
-          const railGap = lay.hexRadius * (0.36 + (1 - fade) * 0.14);
+          const railGap = lay.hexRadius * (reduced ? 0.36 : 0.36 + (1 - fade) * 0.14);
 
           ctx.save();
           ctx.lineCap = 'round';
@@ -2269,6 +2261,9 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
           const r = b.startR + (b.endR - b.startR) * ease;
           const alpha = Math.pow(1 - p, 1.45);
           const rot = reduced ? 0 : ease * (b.isIntersection ? Math.PI * 0.75 : Math.PI * 0.45);
+          if (b.isIntersection && !reduced) {
+            drawHitFlare(ctx, b.x, b.y, lay.hexRadius, p, b.color);
+          }
 
           ctx.save();
           ctx.translate(b.x, b.y);
@@ -2455,9 +2450,9 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             continue;
           }
           const enter = Math.min(1, p / 0.1);
-          const scale = 0.8 + 0.28 * Math.sin((enter * Math.PI) / 2);
+          const scale = reduced ? 1 : 0.8 + 0.28 * Math.sin((enter * Math.PI) / 2);
           const alpha = p < 0.08 ? 0.58 + 0.42 * (p / 0.08) : p > 0.72 ? 1 - (p - 0.72) / 0.28 : 1;
-          const y = pop.y - (reduced ? 8 : Math.pow(p, 0.75) * pop.risePx);
+          const y = Math.max(pop.fontSize * 0.75, pop.y - (reduced ? 8 : Math.pow(p, 0.75) * pop.risePx));
 
           ctx.save();
           ctx.translate(pop.x, y);

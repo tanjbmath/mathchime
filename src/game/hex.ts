@@ -107,7 +107,8 @@ export function buildHexClusterLayout(
   width: number,
   height: number,
   padding = 14,
-  includeQuestionSlots = false
+  includeQuestionSlots = false,
+  fitToBounds = false
 ): HexClusterLayout {
   const coords = ACTIVE_COORDS[cellCount];
   const qCoords = includeQuestionSlots ? QUESTION_COORDS : [];
@@ -151,7 +152,7 @@ export function buildHexClusterLayout(
       : cellCount === 5
         ? 74
         : 72;
-  const hexRadius = Math.max(24, Math.min(radiusByW, radiusByH, maxComfortableRadius));
+  const hexRadius = Math.max(24, Math.min(radiusByW, radiusByH, fitToBounds ? Infinity : maxComfortableRadius));
 
   const centerX = width / 2;
   const centerY = height / 2;
