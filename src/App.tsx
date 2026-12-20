@@ -438,12 +438,34 @@ export default function App() {
   }, []);
 
   const handleSelectMode = useCallback((mode: GameMode) => {
-    setSettings((prev) => (prev.mode === mode ? prev : { ...prev, mode }));
+    const prev = settingsRef.current;
+    if (prev.mode === mode) return;
+    const keepTrack =
+      isRandomTrack(prev.trackId) ||
+      !getTrack(prev.trackId).mode ||
+      getTrack(prev.trackId).mode === mode;
+    const nextTrackId = keepTrack ? prev.trackId : RANDOM_TRACK_ID;
+    const nextBpm = keepTrack
+      ? prev.bpm
+      : getDefaultTrackForLevel(prev.mathLevel, mode).defaultBpm;
+    setSettings((cur) =>
+      cur.mode === mode ? cur : { ...cur, mode, trackId: nextTrackId, bpm: nextBpm }
+    );
+    if (previewTrackRef.current && getTrack(previewTrackRef.current).mode && getTrack(previewTrackRef.current).mode !== mode) {
+      const picked = pickRandomTrack(prev.mathLevel, {
+        mode,
+        excludeTrackId: lastPreviewTrackRef.current,
+      });
+      lastPreviewTrackRef.current = picked.id;
+      setPreviewTrackId(picked.id);
+      audioRef.current?.startPreview(picked.id, picked.defaultBpm);
+    }
   }, []);
 
   const handleSelectLevel = useCallback((mathLevel: MathLevel) => {
     if (settingsRef.current.mathLevel === mathLevel) return;
-    const fallback = getDefaultTrackForLevel(mathLevel);
+    const mode = settingsRef.current.mode;
+    const fallback = getDefaultTrackForLevel(mathLevel, mode);
     setSettings((prev) => ({
       ...prev,
       mathLevel,
@@ -451,7 +473,10 @@ export default function App() {
       bpm: fallback.defaultBpm,
     }));
     if (previewTrackRef.current) {
-      const picked = pickRandomTrack(mathLevel, { excludeTrackId: lastPreviewTrackRef.current });
+      const picked = pickRandomTrack(mathLevel, {
+        mode,
+        excludeTrackId: lastPreviewTrackRef.current,
+      });
       lastPreviewTrackRef.current = picked.id;
       setPreviewTrackId(picked.id);
       audioRef.current?.startPreview(picked.id, picked.defaultBpm);
@@ -463,7 +488,7 @@ export default function App() {
       setSettings((prev) => ({
         ...prev,
         trackId: RANDOM_TRACK_ID,
-        bpm: getDefaultTrackForLevel(prev.mathLevel).defaultBpm,
+        bpm: getDefaultTrackForLevel(prev.mathLevel, prev.mode).defaultBpm,
       }));
       if (previewTrackRef.current) {
         audioRef.current?.stop();
@@ -489,6 +514,7 @@ export default function App() {
     }
     if (isRandomTrack(selection)) {
       const picked = pickRandomTrack(settingsRef.current.mathLevel, {
+        mode: settingsRef.current.mode,
         excludeTrackId: lastPreviewTrackRef.current,
       });
       lastPreviewTrackRef.current = picked.id;
@@ -621,6 +647,7 @@ export default function App() {
       } else {
         const cur = settingsRef.current;
         const { track, wasRandom } = resolveTrackForRound(cur.mathLevel, cur.trackId, {
+          mode: cur.mode,
           excludeTrackId: isRandomTrack(cur.trackId) ? lastRandomTrackRef.current : null,
         });
         if (wasRandom) {

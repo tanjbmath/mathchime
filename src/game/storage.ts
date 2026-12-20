@@ -103,7 +103,7 @@ export function sanitizeSettings(
     : DEFAULT_SEQUENCE_RULE;
 
   const allowExplicitTrack = options?.allowExplicitTrack !== false;
-  const fallbackBpm = getDefaultTrackForLevel(mathLevel).defaultBpm;
+  const fallbackBpm = getDefaultTrackForLevel(mathLevel, mode).defaultBpm;
   if (!allowExplicitTrack || obj.trackId === RANDOM_TRACK_ID || typeof obj.trackId !== 'string') {
     return {
       mode,
@@ -117,7 +117,7 @@ export function sanitizeSettings(
     };
   }
 
-  const allowedTracks = getTracksForLevel(mathLevel);
+  const allowedTracks = getTracksForLevel(mathLevel, mode);
   const matched = allowedTracks.find((t) => t.id === (obj.trackId as TrackId));
   if (!matched) {
     return {

@@ -1,7 +1,9 @@
+import { MODE_TRACKS } from './modeTracks';
 import { defaultRandom } from './questions';
 import { STEPS_PER_PHRASE } from './rules';
 import {
   RANDOM_TRACK_ID,
+  type GameMode,
   type MathLevel,
   type TrackDefinition,
   type TrackId,
@@ -1143,26 +1145,47 @@ export const TRACKS: readonly TrackDefinition[] = [
   ABYSSAL_SPRINT,
   BREAKER_LINE,
   TSUNAMI_PULSE,
+  ...MODE_TRACKS,
 ];
 
 export function getTrack(id: TrackId): TrackDefinition {
   return TRACKS.find((t) => t.id === id) ?? DRIFTWOOD_LULLABY;
 }
 
-export function getTracksForLevel(level: MathLevel): readonly TrackDefinition[] {
-  return TRACKS.filter((t) => t.level === level);
+export function getSharedTracksForLevel(level: MathLevel): readonly TrackDefinition[] {
+  return TRACKS.filter((t) => t.level === level && !t.mode);
 }
 
-export function getDefaultTrackForLevel(level: MathLevel): TrackDefinition {
-  return getTracksForLevel(level)[0] ?? DRIFTWOOD_LULLABY;
+export function getModeSpecificTracks(
+  mode: GameMode,
+  level: MathLevel
+): readonly TrackDefinition[] {
+  return TRACKS.filter((t) => t.level === level && t.mode === mode);
+}
+
+export function getTracksForLevel(
+  level: MathLevel,
+  mode?: GameMode
+): readonly TrackDefinition[] {
+  if (!mode) {
+    return TRACKS.filter((t) => t.level === level);
+  }
+  return TRACKS.filter((t) => t.level === level && (!t.mode || t.mode === mode));
+}
+
+export function getDefaultTrackForLevel(level: MathLevel, mode?: GameMode): TrackDefinition {
+  return getTracksForLevel(level, mode)[0] ?? DRIFTWOOD_LULLABY;
 }
 
 export function isRandomTrack(selection: TrackSelection): selection is typeof RANDOM_TRACK_ID {
   return selection === RANDOM_TRACK_ID;
 }
 
-export function getLevelBpmRange(level: MathLevel): { min: number; max: number } {
-  const tracks = getTracksForLevel(level);
+export function getLevelBpmRange(
+  level: MathLevel,
+  mode?: GameMode
+): { min: number; max: number } {
+  const tracks = getTracksForLevel(level, mode);
   if (tracks.length === 0) {
     return { min: DRIFTWOOD_LULLABY.defaultBpm, max: DRIFTWOOD_LULLABY.defaultBpm };
   }
@@ -1177,14 +1200,14 @@ export function getLevelBpmRange(level: MathLevel): { min: number; max: number }
 }
 
 /**
- * Picks a random track from the given math level, avoiding repeating `excludeTrackId`
- * when at least two tracks exist in that level.
+ * Picks a random track from the given math level (and optional game mode),
+ * avoiding repeating `excludeTrackId` when at least two tracks exist in that pool.
  */
 export function pickRandomTrack(
   level: MathLevel,
-  options?: { excludeTrackId?: TrackId | null; rng?: () => number }
+  options?: { mode?: GameMode; excludeTrackId?: TrackId | null; rng?: () => number }
 ): TrackDefinition {
-  const candidates = getTracksForLevel(level);
+  const candidates = getTracksForLevel(level, options?.mode);
   if (candidates.length === 0) return DRIFTWOOD_LULLABY;
   const exclude = options?.excludeTrackId ?? null;
   const filtered =
@@ -1198,18 +1221,18 @@ export function pickRandomTrack(
 
 /**
  * Resolves a player's track selection into a concrete track for a round.
- * Falls back to a random pick from the level when no track is selected ('random')
- * or when the selection does not belong to the chosen level.
+ * Falls back to a random pick from the level & mode when no track is selected ('random')
+ * or when the selection does not belong to the chosen level & mode.
  */
 export function resolveTrackForRound(
   level: MathLevel,
   selection: TrackSelection,
-  options?: { excludeTrackId?: TrackId | null; rng?: () => number }
+  options?: { mode?: GameMode; excludeTrackId?: TrackId | null; rng?: () => number }
 ): { track: TrackDefinition; wasRandom: boolean } {
   if (isRandomTrack(selection)) {
     return { track: pickRandomTrack(level, options), wasRandom: true };
   }
-  const matched = getTracksForLevel(level).find((t) => t.id === selection);
+  const matched = getTracksForLevel(level, options?.mode).find((t) => t.id === selection);
   if (matched) {
     return { track: matched, wasRandom: false };
   }

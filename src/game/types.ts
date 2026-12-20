@@ -18,7 +18,55 @@ export type TrackId =
   | 'manta-glide'
   | 'abyssal-sprint'
   | 'breaker-line'
-  | 'tsunami-pulse';
+  | 'tsunami-pulse'
+  // Beat Tap (rhythm) tracks
+  | 'shell-waltz'
+  | 'tidepool-skip'
+  | 'sandbar-glow'
+  | 'harbor-breeze'
+  | 'coral-chime'
+  | 'reef-runner'
+  | 'pelican-pop'
+  | 'amber-surf'
+  | 'wave-snap'
+  | 'foam-skipper'
+  | 'surf-spark'
+  | 'storm-kite'
+  | 'gale-sprint'
+  | 'crest-drive'
+  | 'vortex-beat'
+  // Cross Link (cross) tracks
+  | 'glass-bridge'
+  | 'mosaic-calm'
+  | 'knot-garden'
+  | 'pebble-path'
+  | 'still-cove'
+  | 'lattice-flow'
+  | 'lantern-walk'
+  | 'arch-puzzle'
+  | 'thread-weave'
+  | 'prism-map'
+  | 'cipher-run'
+  | 'circuit-lock'
+  | 'vector-grid'
+  | 'nexus-rush'
+  | 'chrono-weave'
+  // Pulse Count (sequence) tracks
+  | 'prism-tick'
+  | 'crystal-step'
+  | 'sonar-bloom'
+  | 'quartz-pulse'
+  | 'beam-count'
+  | 'laser-ladder'
+  | 'neon-steps'
+  | 'orbit-clock'
+  | 'nova-march'
+  | 'chrome-beat'
+  | 'photon-rush'
+  | 'hyper-count'
+  | 'zenith-tick'
+  | 'tachyon-hop'
+  | 'pulsar-core';
 
 export const RANDOM_TRACK_ID = 'random' as const;
 export type TrackSelection = TrackId | typeof RANDOM_TRACK_ID;
@@ -205,6 +253,7 @@ export interface TrackDefinition {
   name: string;
   tagline: string;
   level: MathLevel;
+  mode?: GameMode;
   defaultBpm: number;
   keyLabel: string;
   accentHex: string;

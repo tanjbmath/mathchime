@@ -51,6 +51,8 @@ import {
   TRACKS,
   getDefaultTrackForLevel,
   getLevelBpmRange,
+  getModeSpecificTracks,
+  getSharedTracksForLevel,
   getTracksForLevel,
   midiToFreq,
   pickRandomTrack,
@@ -447,41 +449,46 @@ test('random question generation avoids canonical repeats across a round and var
   assert.notDeepEqual(runA, runB, 'unseeded runs should generate fresh sequences');
 });
 
-test('sixteen tracks are level-matched and ordered Basic < Mid < Hard tempo', () => {
-  assert.equal(TRACKS.length, 16);
+test('sixty-one tracks include 16 classic shared tracks and 5 new tracks per difficulty in each mode', () => {
+  assert.equal(TRACKS.length, 61);
   assert.equal(new Set(TRACKS.map((track) => track.id)).size, TRACKS.length);
+
   const monsoon = TRACKS.find((track) => track.id === 'monsoon-lanterns');
   assert.equal(monsoon?.defaultBpm, 90);
   assert.equal(monsoon?.level, 'standard');
+  assert.equal(monsoon?.mode, undefined);
 
-  // Verify the three new Beat Tap tracks sit inside existing tier BPM ranges
+  // Verify the three earlier Beat Tap tracks remain intact and shared inside existing tier BPM ranges
   const mango = TRACKS.find((track) => track.id === 'mango-reef');
   assert.equal(mango?.level, 'beginner');
   assert.equal(mango?.defaultBpm, 80);
   assert.equal(mango?.keyLabel, 'A Major');
+  assert.equal(mango?.mode, undefined);
 
   const jetty = TRACKS.find((track) => track.id === 'jetty-shuffle');
   assert.equal(jetty?.level, 'standard');
   assert.equal(jetty?.defaultBpm, 98);
   assert.equal(jetty?.keyLabel, 'F Minor');
+  assert.equal(jetty?.mode, undefined);
 
   const breaker = TRACKS.find((track) => track.id === 'breaker-line');
   assert.equal(breaker?.level, 'challenge');
   assert.equal(breaker?.defaultBpm, 120);
   assert.equal(breaker?.keyLabel, 'B Minor');
+  assert.equal(breaker?.mode, undefined);
 
-  const basic = getTracksForLevel('beginner');
-  const mid = getTracksForLevel('standard');
-  const hard = getTracksForLevel('challenge');
-  assert.equal(basic.length, 5);
-  assert.equal(mid.length, 6);
-  assert.equal(hard.length, 5);
+  const sharedBasic = getSharedTracksForLevel('beginner');
+  const sharedMid = getSharedTracksForLevel('standard');
+  const sharedHard = getSharedTracksForLevel('challenge');
+  assert.equal(sharedBasic.length, 5);
+  assert.equal(sharedMid.length, 6);
+  assert.equal(sharedHard.length, 5);
   assert.equal(getDefaultTrackForLevel('beginner').id, 'driftwood-lullaby');
   assert.equal(getDefaultTrackForLevel('standard').id, 'sunlit-current');
   assert.equal(getDefaultTrackForLevel('challenge').id, 'riptide-rush');
 
-  // Ordered BPM within each tier; earlier genres may share the same tempo.
-  for (const group of [basic, mid, hard]) {
+  // Shared tracks stay ordered Basic < Mid < Hard tempo
+  for (const group of [sharedBasic, sharedMid, sharedHard]) {
     for (let i = 1; i < group.length; i++) {
       assert.ok(
         group[i - 1].defaultBpm <= group[i].defaultBpm,
@@ -489,8 +496,52 @@ test('sixteen tracks are level-matched and ordered Basic < Mid < Hard tempo', ()
       );
     }
   }
-  assert.ok(Math.max(...basic.map((t) => t.defaultBpm)) < Math.min(...mid.map((t) => t.defaultBpm)));
-  assert.ok(Math.max(...mid.map((t) => t.defaultBpm)) < Math.min(...hard.map((t) => t.defaultBpm)));
+
+  const tierBounds: Record<MathLevel, [number, number]> = {
+    beginner: [70, 82],
+    standard: [90, 101],
+    challenge: [110, 124],
+  };
+
+  for (const mode of GAME_MODES) {
+    const modeBasic = getModeSpecificTracks(mode, 'beginner');
+    const modeMid = getModeSpecificTracks(mode, 'standard');
+    const modeHard = getModeSpecificTracks(mode, 'challenge');
+    assert.equal(modeBasic.length, 5, `${mode} beginner must have 5 dedicated tracks`);
+    assert.equal(modeMid.length, 5, `${mode} standard must have 5 dedicated tracks`);
+    assert.equal(modeHard.length, 5, `${mode} challenge must have 5 dedicated tracks`);
+
+    for (const [level, group] of [
+      ['beginner', modeBasic],
+      ['standard', modeMid],
+      ['challenge', modeHard],
+    ] as const) {
+      const [lo, hi] = tierBounds[level];
+      assert.equal(
+        getTracksForLevel(level, mode).length,
+        getSharedTracksForLevel(level).length + 5,
+        `${mode}/${level} pool must equal shared + 5 mode-specific tracks`
+      );
+      for (let i = 0; i < group.length; i++) {
+        assert.ok(
+          group[i].defaultBpm >= lo && group[i].defaultBpm <= hi,
+          `${group[i].id} BPM ${group[i].defaultBpm} out of ${level} range [${lo}, ${hi}]`
+        );
+        if (i > 0) {
+          assert.ok(
+            group[i - 1].defaultBpm < group[i].defaultBpm,
+            `${group[i - 1].id} (${group[i - 1].defaultBpm}) must be strictly slower than ${group[i].id} (${group[i].defaultBpm})`
+          );
+        }
+      }
+    }
+
+    const allBasic = getTracksForLevel('beginner', mode);
+    const allMid = getTracksForLevel('standard', mode);
+    const allHard = getTracksForLevel('challenge', mode);
+    assert.ok(Math.max(...allBasic.map((t) => t.defaultBpm)) < Math.min(...allMid.map((t) => t.defaultBpm)));
+    assert.ok(Math.max(...allMid.map((t) => t.defaultBpm)) < Math.min(...allHard.map((t) => t.defaultBpm)));
+  }
 
   const keyLabels = new Set<string>();
   const melodySignatures = new Set<string>();
@@ -513,17 +564,19 @@ test('sixteen tracks are level-matched and ordered Basic < Mid < Hard tempo', ()
       assert.equal(phrase[12].cue, phrase[16].cue, `${track.id} beat 4 & 5 cues must match`);
       assert.equal(phrase[12].kick, phrase[16].kick, `${track.id} beat 4 & 5 kick must match`);
     }
-    melodySignatures.add(JSON.stringify(track.phrases.map((p) => p.map((s) => s.melody ?? null))));
-    bassSignatures.add(JSON.stringify(track.phrases.map((p) => p.map((s) => s.bass ?? null))));
-    drumSignatures.add(
-      JSON.stringify(track.phrases[0].map((s) => [s.kick ?? 0, s.clap ?? 0, s.hat ?? 0]))
-    );
+    if (track.id !== 'monsoon-lanterns') {
+      melodySignatures.add(JSON.stringify(track.phrases.map((p) => p.map((s) => s.melody ?? null))));
+      bassSignatures.add(JSON.stringify(track.phrases.map((p) => p.map((s) => s.bass ?? null))));
+      drumSignatures.add(
+        JSON.stringify(track.phrases[0].map((s) => [s.kick ?? 0, s.clap ?? 0, s.hat ?? 0]))
+      );
+    }
   }
 
-  assert.equal(keyLabels.size, 15, 'tracks must cover 15 distinct musical keys');
-  assert.equal(melodySignatures.size, 15, 'tracks must have 15 distinct melodies');
-  assert.equal(bassSignatures.size, 15, 'tracks must have 15 distinct basslines');
-  assert.equal(drumSignatures.size, 15, 'tracks must have 15 distinct drum patterns');
+  assert.ok(keyLabels.size >= 15, `expected >= 15 distinct keys, got ${keyLabels.size}`);
+  assert.equal(melodySignatures.size, 60, 'all 60 synthesized tracks must have distinct melodies');
+  assert.equal(bassSignatures.size, 60, 'all 60 synthesized tracks must have distinct basslines');
+  assert.ok(drumSignatures.size >= 15, `expected >= 15 distinct drum patterns, got ${drumSignatures.size}`);
 });
 
 test('combo tiers escalate monotonically with valid progress and milestones', () => {
@@ -562,49 +615,68 @@ test('combo tiers escalate monotonically with valid progress and milestones', ()
   }
 });
 
-test('random track selection stays within level, avoids immediate repeats, and honors explicit picks', () => {
+test('random track selection stays within level and mode, avoids immediate repeats, and honors explicit picks', () => {
   const rng = mulberry32(2026);
-  for (const level of ['beginner', 'standard', 'challenge'] as MathLevel[]) {
-    const allowed = new Set(getTracksForLevel(level).map((t) => t.id));
-    const seen = new Set<string>();
-    let prev = null as ReturnType<typeof pickRandomTrack>['id'] | null;
-    for (let i = 0; i < 60; i++) {
-      const picked = pickRandomTrack(level, { excludeTrackId: prev, rng });
-      assert.ok(allowed.has(picked.id), `${picked.id} must belong to ${level}`);
-      if (prev) {
-        assert.notEqual(picked.id, prev, 'must not repeat excluded previous track when pool >= 2');
+  for (const mode of GAME_MODES) {
+    for (const level of ['beginner', 'standard', 'challenge'] as MathLevel[]) {
+      const allowed = new Set(getTracksForLevel(level, mode).map((t) => t.id));
+      const seen = new Set<string>();
+      let prev = null as ReturnType<typeof pickRandomTrack>['id'] | null;
+      for (let i = 0; i < 80; i++) {
+        const picked = pickRandomTrack(level, { mode, excludeTrackId: prev, rng });
+        assert.ok(allowed.has(picked.id), `${picked.id} must belong to ${mode}/${level}`);
+        if (prev) {
+          assert.notEqual(picked.id, prev, 'must not repeat excluded previous track when pool >= 2');
+        }
+        seen.add(picked.id);
+        prev = picked.id;
       }
-      seen.add(picked.id);
-      prev = picked.id;
+      assert.equal(seen.size, allowed.size, `all ${mode}/${level} tracks should be reachable by random pick`);
     }
-    assert.equal(seen.size, allowed.size, `all ${level} tracks should be reachable by random pick`);
   }
 
   // Edge RNG values (0, 1, NaN, negative) never produce out-of-bounds undefined
   for (const bad of [-1, 0, 0.9999999, 1, 2, Number.NaN]) {
-    const t = pickRandomTrack('beginner', { rng: () => bad });
+    const t = pickRandomTrack('beginner', { mode: 'rhythm', rng: () => bad });
     assert.equal(t.level, 'beginner');
   }
 
-  // resolveTrackForRound: random vs explicit vs mismatched level
-  const rRandom = resolveTrackForRound('standard', RANDOM_TRACK_ID, { rng: () => 0.5 });
+  // resolveTrackForRound: random vs explicit vs mismatched level vs mismatched mode
+  const rRandom = resolveTrackForRound('standard', RANDOM_TRACK_ID, { mode: 'cross', rng: () => 0.5 });
   assert.equal(rRandom.wasRandom, true);
   assert.equal(rRandom.track.level, 'standard');
 
-  const rExplicit = resolveTrackForRound('challenge', 'tsunami-pulse');
+  const rExplicit = resolveTrackForRound('challenge', 'tsunami-pulse', { mode: 'rhythm' });
   assert.equal(rExplicit.wasRandom, false);
   assert.equal(rExplicit.track.id, 'tsunami-pulse');
+
+  const rModeExplicit = resolveTrackForRound('beginner', 'shell-waltz', { mode: 'rhythm' });
+  assert.equal(rModeExplicit.wasRandom, false);
+  assert.equal(rModeExplicit.track.id, 'shell-waltz');
+
+  const rModeMismatch = resolveTrackForRound('beginner', 'shell-waltz', {
+    mode: 'cross',
+    rng: () => 0,
+  });
+  assert.equal(rModeMismatch.wasRandom, true);
+  assert.equal(rModeMismatch.track.level, 'beginner');
+  assert.ok(!rModeMismatch.track.mode || rModeMismatch.track.mode === 'cross');
 
   const rMismatch = resolveTrackForRound('beginner', 'tsunami-pulse', { rng: () => 0 });
   assert.equal(rMismatch.wasRandom, true);
   assert.equal(rMismatch.track.level, 'beginner');
 
-  // Level BPM ranges match slowest..fastest
+  // Level BPM ranges match slowest..fastest across every mode
+  for (const mode of GAME_MODES) {
+    assert.deepEqual(getLevelBpmRange('beginner', mode), { min: 70, max: 82 });
+    assert.deepEqual(getLevelBpmRange('standard', mode), { min: 90, max: 101 });
+    assert.deepEqual(getLevelBpmRange('challenge', mode), { min: 110, max: 124 });
+  }
   assert.deepEqual(getLevelBpmRange('beginner'), { min: 70, max: 82 });
   assert.deepEqual(getLevelBpmRange('standard'), { min: 90, max: 101 });
   assert.deepEqual(getLevelBpmRange('challenge'), { min: 110, max: 124 });
 
-  // sanitizeSettings: defaults missing/invalid/random to random, preserves explicit same-level, strips on legacy migration
+  // sanitizeSettings: defaults missing/invalid/random to random, preserves explicit same-level+mode, strips cross-mode picks
   assert.equal(sanitizeSettings({ mathLevel: 'standard' }).trackId, RANDOM_TRACK_ID);
   assert.equal(
     sanitizeSettings({ mathLevel: 'challenge', trackId: 'driftwood-lullaby' }).trackId,
@@ -613,6 +685,22 @@ test('random track selection stays within level, avoids immediate repeats, and h
   assert.equal(
     sanitizeSettings({ mathLevel: 'challenge', trackId: 'tsunami-pulse' }).trackId,
     'tsunami-pulse'
+  );
+  assert.equal(
+    sanitizeSettings({ mode: 'rhythm', mathLevel: 'beginner', trackId: 'shell-waltz' }).trackId,
+    'shell-waltz'
+  );
+  assert.equal(
+    sanitizeSettings({ mode: 'cross', mathLevel: 'beginner', trackId: 'shell-waltz' }).trackId,
+    RANDOM_TRACK_ID
+  );
+  assert.equal(
+    sanitizeSettings({ mode: 'sequence', mathLevel: 'challenge', trackId: 'pulsar-core' }).trackId,
+    'pulsar-core'
+  );
+  assert.equal(
+    sanitizeSettings({ mode: 'rhythm', mathLevel: 'challenge', trackId: 'pulsar-core' }).trackId,
+    RANDOM_TRACK_ID
   );
   const migrated = sanitizeSettings(
     { operation: 'mul', mathLevel: 'standard', cellCount: 7, trackId: 'sunlit-current' },

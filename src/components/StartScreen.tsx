@@ -32,6 +32,8 @@ import { generateQuestion } from '../game/questions';
 import { getTheme } from '../game/themes';
 import {
   getLevelBpmRange,
+  getModeSpecificTracks,
+  getSharedTracksForLevel,
   getTrack,
   getTracksForLevel,
   isRandomTrack,
@@ -159,13 +161,15 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   );
   const emptySolved = useMemo(() => [], []);
 
-  const levelTracks = getTracksForLevel(settings.mathLevel);
+  const modeTracks = getModeSpecificTracks(settings.mode, settings.mathLevel);
+  const sharedTracks = getSharedTracksForLevel(settings.mathLevel);
+  const levelTracks = getTracksForLevel(settings.mathLevel, settings.mode);
   const selectedTrack = isRandomTrack(settings.trackId)
     ? null
     : (levelTracks.find((t) => t.id === settings.trackId) ?? null);
   const isRandom = selectedTrack === null;
   const selectValue: TrackSelection = selectedTrack ? selectedTrack.id : RANDOM_TRACK_ID;
-  const bpmRange = getLevelBpmRange(settings.mathLevel);
+  const bpmRange = getLevelBpmRange(settings.mathLevel, settings.mode);
   const previewTrack = previewTrackId ? getTrack(previewTrackId) : null;
   const isPreviewing = isRandom
     ? previewTrackId !== null
@@ -420,11 +424,22 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               <option value={RANDOM_TRACK_ID}>
                 Random track · {bpmRange.min}–{bpmRange.max} BPM
               </option>
-              {levelTracks.map((track) => (
-                <option key={track.id} value={track.id}>
-                  {track.name} · {track.defaultBpm} BPM
-                </option>
-              ))}
+              {modeTracks.length > 0 && (
+                <optgroup label={`${activeModeMeta.label} tracks`}>
+                  {modeTracks.map((track) => (
+                    <option key={track.id} value={track.id}>
+                      {track.name} · {track.defaultBpm} BPM
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Classic tracks">
+                {sharedTracks.map((track) => (
+                  <option key={track.id} value={track.id}>
+                    {track.name} · {track.defaultBpm} BPM
+                  </option>
+                ))}
+              </optgroup>
             </select>
             <ChevronDown
               className="w-4 h-4 text-[var(--accent-secondary)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
