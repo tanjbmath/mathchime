@@ -110,8 +110,8 @@ export const PlayHud: React.FC<PlayHudProps> = ({
     >
       {/* Top compact perimeter cluster */}
       <div className="flex items-center justify-between gap-1.5 sm:gap-2 pt-1">
-        <div className="flex items-start gap-2.5 sm:gap-6 min-w-0">
-          <div className="flex flex-col leading-none min-w-[46px] sm:min-w-[68px]">
+        <div className="hud-stats">
+          <div className="flex flex-col leading-none">
             <span className="text-[10px] sm:text-[11px] font-bold tracking-wider uppercase text-[var(--text-muted)]">
               Score
             </span>
@@ -126,7 +126,7 @@ export const PlayHud: React.FC<PlayHudProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-col leading-none min-w-[62px] sm:min-w-[86px]">
+          <div className="flex flex-col leading-none">
             <span
               data-testid="combo-tier-label"
               className="text-[10px] sm:text-[11px] font-extrabold tracking-wider uppercase whitespace-nowrap transition-colors"
@@ -173,7 +173,7 @@ export const PlayHud: React.FC<PlayHudProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col leading-none min-w-[40px]">
+          <div className="flex flex-col leading-none">
             <span className="text-[10px] sm:text-[11px] font-bold tracking-wider uppercase text-[var(--text-muted)]">
               Time
             </span>
@@ -189,7 +189,7 @@ export const PlayHud: React.FC<PlayHudProps> = ({
         </div>
 
         {/* Utility icon buttons */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 pointer-events-auto">
+        <div className="hud-tools pointer-events-auto">
           {onCycleTheme && (
             <button
               type="button"

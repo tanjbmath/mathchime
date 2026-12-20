@@ -144,11 +144,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const didMountCarouselRef = useRef(false);
   const programmaticUntilRef = useRef(0);
   const scrollTimerRef = useRef<number | null>(null);
-  const swipeDragRef = useRef<{ active: boolean; startX: number; startY: number }>({
-    active: false,
-    startX: 0,
-    startY: 0,
-  });
+  const swipeDragRef = useRef<{ id: number; x: number; y: number; dragging: boolean } | null>(null);
 
   const themeDef = getTheme(theme);
   const ThemeIcon = theme === 'ember' ? Flame : theme === 'aurora' ? MoonStar : Waves;
@@ -202,7 +198,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const handleCarouselScroll = () => {
     const el = carouselRef.current;
     if (!el || el.clientWidth <= 0) return;
-    if (performance.now() < programmaticUntilRef.current) return;
+    if (swipeDragRef.current?.dragging || performance.now() < programmaticUntilRef.current) return;
     if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
     scrollTimerRef.current = window.setTimeout(() => {
       const node = carouselRef.current;
@@ -218,24 +214,40 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     }, 90);
   };
 
-  // Allow mouse-drag sideways swiping on desktop in addition to touch/trackpad scroll
+  // Capture only horizontal drags so taps still reach the preview buttons.
+  // A single gesture advances one mode, including across the ends of the list.
   const handleCarouselPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0) return;
-    swipeDragRef.current = { active: true, startX: e.clientX, startY: e.clientY };
+    if (!e.isPrimary || e.button !== 0) return;
+    swipeDragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false };
   };
 
-  const handleCarouselPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handleCarouselPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = swipeDragRef.current;
-    if (!drag.active) return;
-    drag.active = false;
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      if (dx < 0 && modeIndex < GAME_MODES.length - 1) {
-        onSelectMode(GAME_MODES[modeIndex + 1]);
-      } else if (dx > 0 && modeIndex > 0) {
-        onSelectMode(GAME_MODES[modeIndex - 1]);
-      }
+    if (!drag || drag.id !== e.pointerId) return;
+    const el = e.currentTarget;
+    const dx = e.clientX - drag.x;
+    if (!drag.dragging) {
+      if (Math.abs(dx) < 9 || Math.abs(dx) < Math.abs(e.clientY - drag.y) * 1.25) return;
+      drag.dragging = true;
+      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
+      el.setPointerCapture(e.pointerId);
+      el.style.scrollSnapType = 'none';
+    }
+    el.scrollLeft = modeIndex * el.clientWidth - dx;
+  };
+
+  const finishSwipe = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return;
+    const drag = swipeDragRef.current;
+    if (!drag || drag.id !== e.pointerId) return;
+    swipeDragRef.current = null;
+    if (!drag.dragging) return;
+    e.currentTarget.style.scrollSnapType = '';
+    const dx = e.clientX - drag.x;
+    if (e.type === 'pointerup' && Math.abs(dx) >= 40) {
+      onSelectMode(dx < 0 ? nextMode : prevMode);
+    } else {
+      scrollToMode(settings.mode, reducedMotion ? 'auto' : 'smooth');
     }
   };
 
@@ -695,13 +707,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             data-mode={settings.mode}
             onScroll={handleCarouselScroll}
             onPointerDown={handleCarouselPointerDown}
-            onPointerUp={handleCarouselPointerUp}
-            onPointerCancel={() => {
-              swipeDragRef.current.active = false;
-            }}
+            onPointerMove={handleCarouselPointerMove}
+            onPointerUp={finishSwipe}
+            onPointerCancel={finishSwipe}
+            onLostPointerCapture={finishSwipe}
             aria-roledescription="carousel"
             aria-label="Swipe sideways to choose a game mode"
-            className="w-full h-full overflow-x-auto snap-x snap-mandatory no-scrollbar flex items-stretch select-none"
+            className="w-full h-full overflow-x-auto touch-pan-y overscroll-x-contain snap-x snap-mandatory no-scrollbar flex items-stretch select-none"
           >
             {/* Slide 1: Beat Tap (rhythm mode) */}
             <div

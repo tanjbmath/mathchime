@@ -7,6 +7,7 @@ import {
   type SequenceTimingTier,
 } from '../game/sequence';
 import { DEFAULT_THEME_ID, type SequenceRule, type ThemeId } from '../game/types';
+import { drawDialSweep, drawPulseImpact, impactDuration, type DialSweep } from './pulseImpact';
 
 export interface SequenceHitFxPayload {
   tileIndex: number;
@@ -296,6 +297,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
 
     const animRef = useRef<{
       time: number;
+      sweep: DialSweep | null;
       ringBurst: number;
       themeFlash: number;
       tiles: TileAnim[];
@@ -309,6 +311,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       lastRenderedPausedKey: string;
     }>({
       time: 0,
+      sweep: null,
       ringBurst: 0,
       themeFlash: 0,
       tiles: makeTileAnims(),
@@ -327,22 +330,22 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       color: string,
       secondary: string,
       count: number,
-      speedScale = 1
+      radius: number
     ) => {
       const st = animRef.current;
       if (propsRef.current.reducedMotion) return;
       for (let i = 0; i < count; i++) {
         const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.35;
-        const speed = (110 + Math.random() * 195) * speedScale;
+        const speed = radius * (2.5 + Math.random() * 6);
         const kindRoll = Math.random();
         st.particles.push({
-          x: cx + Math.cos(ang) * 8,
-          y: cy + Math.sin(ang) * 8,
+          x: cx + Math.cos(ang) * radius * 0.8,
+          y: cy + Math.sin(ang) * radius * 0.8,
           vx: Math.cos(ang) * speed,
           vy: Math.sin(ang) * speed,
           age: 0,
-          duration: 0.42 + Math.random() * 0.34,
-          size: kindRoll > 0.65 ? 6 + Math.random() * 6 : 3.5 + Math.random() * 4.5,
+          duration: 0.4 + Math.random() * 0.29,
+          size: radius * (0.055 + kindRoll * 0.095),
           rot: ang,
           vRot: (Math.random() - 0.5) * 9,
           color: i % 3 === 0 ? '#ffffff' : i % 2 === 0 ? color : secondary,
@@ -362,34 +365,62 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       const stepColor = colorForStep(payload.stepInWave, pal);
       const inPlay = propsRef.current.interactiveMode === 'play';
       const ta = st.tiles[payload.tileIndex];
-      if (ta) {
-        ta.press = reduced ? 0 : 0.45;
-        ta.vel = 0;
-        ta.flash = payload.tier === 'good' ? 0.25 : 0.36;
-        ta.flashColor = stepColor.hex;
-        ta.grade = inPlay ? payload.tier : null;
-        ta.gradeLife = inPlay ? (payload.tier === 'perfect' ? 0.68 : 0.42) : 0;
+      const cell = lay?.cells[payload.tileIndex];
+      if (!ta || !lay || !cell) return;
+      const perfect = payload.tier === 'perfect';
+      const timed = payload.tier !== 'good';
+      const color = perfect ? pal.gold : timed ? '#52ffe0' : stepColor.hex;
+      ta.press = reduced ? 0 : perfect ? .95 : timed ? .7 : .4;
+      ta.vel = 0;
+      ta.flash = perfect ? 1 : timed ? .72 : .25;
+      ta.flashColor = color;
+      ta.grade = payload.tier;
+      ta.gradeLife = impactDuration[payload.tier];
+      if (reduced) return;
+
+      if (timed) {
+        spawnBurst(cell.cx, cell.cy, color, perfect ? '#ff9235' : pal.core,
+          inPlay ? (perfect ? 34 : 19) : 8, cell.radius);
+
+        // Light the adjacent seams without pointing out the next answer.
+        for (const neighbor of lay.cells) {
+          if (neighbor === cell || Math.hypot(neighbor.cx - cell.cx, neighbor.cy - cell.cy) > cell.radius * 2.1) continue;
+          const edge = st.tiles[neighbor.index];
+          edge.ripple = perfect ? .92 : .5;
+          edge.rippleColor = color;
+        }
       }
-      if (!lay) return;
       if (!inPlay) {
-        if (!reduced && payload.isWaveClear) st.ringBurst = 0.55;
+        if (payload.isWaveClear) st.ringBurst = .55;
         return;
       }
-      const cell = lay.cells[payload.tileIndex];
-      if (!cell) return;
 
-      // Perimeter FX belong to a newly crossed chain tier, never just a held chain.
-      if (!reduced && payload.chainLevelUp) {
+      if (perfect || payload.isWaveClear) {
+        st.sweep = {
+          age: 0,
+          angle: cell.isCenter ? -Math.PI / 2 : Math.atan2(cell.cy - lay.centerY, cell.cx - lay.centerX),
+          color: payload.isWaveClear ? pal.core : color,
+          accent: payload.isWaveClear ? pal.prism : '#ff742d',
+          clear: payload.isWaveClear,
+        };
+      }
+      if (payload.chainLevelUp) {
         st.ringBurst = Math.max(st.ringBurst, 0.86);
       }
-      if (!reduced && payload.isWaveClear) {
+      if (payload.isWaveClear) {
         st.ringBurst = 1.2;
         st.waves.push({
           x: lay.centerX, y: lay.centerY, age: 0, duration: 0.56,
           startR: lay.ringRadius * 0.88, endR: lay.ringRadius * 1.10,
           color: pal.gold, rgb: pal.prismRgb, chromatic: false, hex: true, width: 3.4,
         });
-        spawnBurst(lay.centerX, lay.centerY, pal.gold, pal.prism, 12, 0.57);
+        // Fire from the entire dial so the finale surrounds the freshly dealt tiles.
+        for (let i = 0; i < 12; i++) {
+          const a = i * Math.PI / 6;
+          spawnBurst(lay.centerX + Math.cos(a) * lay.ringRadius,
+            lay.centerY + Math.sin(a) * lay.ringRadius, pal.gold, i % 2 ? pal.core : pal.prism,
+            6, lay.hexRadius * .85);
+        }
       }
 
     };
@@ -448,6 +479,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       },
       resetChain: () => {
         const st = animRef.current;
+        st.sweep = null;
         st.waves = [];
         st.particles = [];
         st.ringBurst = 0;
@@ -526,11 +558,15 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
 
         if (!p.paused) {
           st.time += dt;
+          if (st.sweep) {
+            st.sweep.age += dt / (st.sweep.clear ? .88 : .62);
+            if (st.sweep.age >= 1 || reduced) st.sweep = null;
+          }
           st.ringBurst = Math.max(0, st.ringBurst - dt * 2.2);
           st.themeFlash = Math.max(0, st.themeFlash - dt * 2.1);
 
           // Update showcase autonomous path animation
-          if (p.interactiveMode === 'showcase') {
+          if (p.interactiveMode === 'showcase' && !reduced) {
             if (st.scRule !== p.rule) {
               st.scRule = p.rule;
               st.scLit = [];
@@ -579,8 +615,8 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
               ta.dealProgress = Math.min(1, ta.dealProgress + dt * 4.4);
             }
             // Spring rebound on press
-            if (ta.press > 0.001 || Math.abs(ta.vel) > 0.001) {
-              const force = -190 * ta.press - 16 * ta.vel;
+            if (Math.abs(ta.press) > 0.001 || Math.abs(ta.vel) > 0.001) {
+              const force = -310 * ta.press - 12 * ta.vel;
               ta.vel += force * dt;
               ta.press += ta.vel * dt;
               if (Math.abs(ta.press) < 0.002 && Math.abs(ta.vel) < 0.01) {
@@ -622,8 +658,8 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
 
         const isShowcase = p.interactiveMode === 'showcase';
         const activeTiles = isShowcase ? getShowcase(p.rule).tiles : p.tiles;
-        const activeLit = isShowcase ? st.scLit : p.litOrder;
-        const beatPulse = p.getBeatPulse ? p.getBeatPulse() : 0.5 + 0.5 * Math.sin(st.time * 4);
+        const activeLit = isShowcase ? (reduced ? [] : st.scLit) : p.litOrder;
+        const beatPulse = reduced ? 0 : p.getBeatPulse ? p.getBeatPulse() : 0.5 + 0.5 * Math.sin(st.time * 4);
         const beatPhase = p.getBeatFloat ? ((p.getBeatFloat() % 1) + 1) % 1 : (st.time * 1.4) % 1;
 
         // Precompute reusable hex vertices and gradients only when theme or radius changes
@@ -696,6 +732,8 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
         ctx.beginPath();
         ctx.arc(0, 0, ringR, 0, Math.PI * 2);
         ctx.stroke();
+
+        if (st.sweep && !reduced) drawDialSweep(ctx, ringR, st.sweep);
 
         // Live contracting beat-radar ring (converges onto ringR right on beat 0!)
         if (!reduced) {
@@ -845,40 +883,6 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           ctx.restore();
         }
 
-        // 6. Crystal Shards, Diamonds & Spark Particles
-        for (const pt of reduced ? [] : st.particles) {
-          const t = pt.age / pt.duration;
-          const alpha = Math.pow(1 - t, 1.5);
-          ctx.save();
-          ctx.translate(pt.x, pt.y);
-          ctx.rotate(pt.rot);
-          ctx.globalAlpha = alpha;
-          ctx.fillStyle = pt.color;
-          if (pt.kind === 'shard') {
-            ctx.beginPath();
-            ctx.moveTo(pt.size * 1.4, 0);
-            ctx.lineTo(-pt.size * 0.6, -pt.size * 0.45);
-            ctx.lineTo(-pt.size * 0.9, 0);
-            ctx.lineTo(-pt.size * 0.6, pt.size * 0.45);
-            ctx.closePath();
-            ctx.fill();
-          } else if (pt.kind === 'diamond') {
-            ctx.beginPath();
-            ctx.moveTo(0, -pt.size);
-            ctx.lineTo(pt.size * 0.68, 0);
-            ctx.lineTo(0, pt.size);
-            ctx.lineTo(-pt.size * 0.68, 0);
-            ctx.closePath();
-            ctx.fill();
-          } else {
-            ctx.beginPath();
-            ctx.arc(0, 0, Math.max(1.2, pt.size * (1 - t * 0.5)), 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.restore();
-        }
-
-
         // 5. Flat-top Prism Hex Tiles
         const litIndexMap = new Map<number, number>();
         activeLit.forEach((tileIdx, step) => litIndexMap.set(tileIdx, step));
@@ -898,8 +902,8 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           const flipY = ta.dealProgress < 1 ? Math.max(0.06, Math.abs(Math.cos((1 - dealE) * Math.PI * 0.5))) : 1;
 
           // Spring bounce on tap
-          const springScale = 1 - ta.press * 0.14;
-          const hoverScale = isHovered ? 1.045 : 1;
+          const springScale = reduced ? 1 : 1 - ta.press * 0.23;
+          const hoverScale = isHovered && !reduced ? 1.045 : 1;
           const shakeX =
             ta.shake > 0.01 && !reduced
               ? Math.sin(st.time * 52) * ta.shake * 7
@@ -921,7 +925,9 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
 
           // Outer dark armored bezel
           tracePoly(ctx, cachedOuterVerts);
-          if (isLit && stepColor) {
+          if (ta.gradeLife > 0) {
+            ctx.fillStyle = ta.flashColor;
+          } else if (isLit && stepColor) {
             ctx.fillStyle = stepColor.hex;
           } else if (isHint && cachedOuterGradHint) {
             ctx.fillStyle = cachedOuterGradHint;
@@ -971,6 +977,19 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           ctx.closePath();
           ctx.fill();
 
+          // A fast specular sweep across the glass, behind the number.
+          if (!reduced && ta.gradeLife > 0 && ta.grade && ta.grade !== 'good') {
+            const t = 1 - ta.gradeLife / impactDuration[ta.grade];
+            ctx.save();
+            ctx.rotate(.4);
+            ctx.globalAlpha = (1 - t) * .65;
+            ctx.fillStyle = '#fff';
+            const x = (t * 3.7 - 1.35) * rInner;
+            ctx.fillRect(x, -rInner, rInner * .32, 2 * rInner);
+            ctx.fillRect(x + .42 * rInner, -rInner, rInner * .07, 2 * rInner);
+            ctx.restore();
+          }
+
           // Impact color wash
           if (ta.flash > 0.02) {
             ctx.fillStyle = ta.flashColor;
@@ -994,12 +1013,12 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           // hexes and four-point sparks, so it reads apart from Great without hue.
           if (ta.gradeLife > 0 && (ta.grade === 'great' || ta.grade === 'perfect')) {
             const perfect = ta.grade === 'perfect';
-            const duration = perfect ? 0.68 : 0.42;
+            const duration = impactDuration[ta.grade];
             const elapsed = 1 - ta.gradeLife / duration;
             ctx.save();
             ctx.globalAlpha = reduced ? 1 : Math.min(1, ta.gradeLife * 4);
-            ctx.strokeStyle = perfect ? '#fff1b0' : pal.secondary;
-            ctx.lineWidth = perfect ? 2.9 : 1.8;
+            ctx.strokeStyle = perfect ? '#fff1b0' : ta.flashColor;
+            ctx.lineWidth = rOuter * (perfect ? .073 : .058);
             tracePoly(ctx, flatHexVertices(0, 0, rOuter * (perfect ? 0.95 : 0.92)));
             if (!perfect && !reduced) {
               ctx.setLineDash([rOuter * 1.7, rOuter * 4.3]);
@@ -1037,7 +1056,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
 
           // Subtle outer glow on lit numbers
           if (isLit && stepColor) {
-            ctx.fillStyle = stepColor.hex;
+            ctx.fillStyle = ta.gradeLife > 0 ? ta.flashColor : stepColor.hex;
             ctx.globalAlpha = 0.42;
             ctx.fillText(label, 0, 2);
             ctx.globalAlpha = 1;
@@ -1066,7 +1085,69 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           ctx.restore();
         }
 
+        // Layer the burst over the glass, masking numbers and key hints so
+        // even a centre hit or a fast series of taps leaves the board readable.
+        if (!reduced && (st.particles.length || st.tiles.some(ta => ta.gradeLife > 0))) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(0, 0, width, height);
+          for (const cell of lay.cells) {
+            ctx.moveTo(cell.cx + tileR * .71, cell.cy);
+            ctx.arc(cell.cx, cell.cy, tileR * .71, 0, Math.PI * 2);
+          }
+          ctx.clip('evenodd');
+          for (const cell of lay.cells) {
+            const ta = st.tiles[cell.index];
+            if (!ta.gradeLife || !ta.grade || ta.grade === 'good') continue;
+            ctx.save();
+            ctx.translate(cell.cx, cell.cy);
+            drawPulseImpact(ctx, cell.radius, ta.grade, 1 - ta.gradeLife / impactDuration[ta.grade], ta.flashColor);
+            ctx.restore();
+          }
 
+          for (const pt of st.particles) {
+            const t = pt.age / pt.duration;
+            const alpha = Math.pow(1 - t, 1.15);
+            ctx.save();
+            ctx.translate(pt.x, pt.y);
+            // Stretch the moving highlights into velocity-aligned comet trails.
+            if (pt.kind === 'spark') {
+              ctx.globalAlpha = alpha * .76;
+              ctx.lineWidth = pt.size * .57;
+              ctx.strokeStyle = pt.color;
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(-pt.vx * .072, -pt.vy * .072);
+              ctx.stroke();
+            }
+            ctx.rotate(pt.rot);
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = pt.color;
+            if (pt.kind === 'shard') {
+              ctx.beginPath();
+              ctx.moveTo(pt.size * 1.4, 0);
+              ctx.lineTo(-pt.size * 0.6, -pt.size * 0.45);
+              ctx.lineTo(-pt.size * 0.9, 0);
+              ctx.lineTo(-pt.size * 0.6, pt.size * 0.45);
+              ctx.closePath();
+              ctx.fill();
+            } else if (pt.kind === 'diamond') {
+              ctx.beginPath();
+              ctx.moveTo(0, -pt.size);
+              ctx.lineTo(pt.size * 0.68, 0);
+              ctx.lineTo(0, pt.size);
+              ctx.lineTo(-pt.size * 0.68, 0);
+              ctx.closePath();
+              ctx.fill();
+            } else {
+              ctx.beginPath();
+              ctx.arc(0, 0, Math.max(1.2, pt.size * (1 - t * 0.5)), 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+          ctx.restore();
+        }
 
         ctx.restore();
         rafId = window.requestAnimationFrame(draw);
@@ -1112,7 +1193,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
         data-wave={waveNumber}
         data-lit-count={litOrder.length}
         data-tiles={tiles.join(',')}
-        className={`relative w-full h-full select-none touch-none ${className}`}
+        className={`relative w-full h-full select-none ${interactiveMode === 'play' ? 'touch-none' : 'pointer-events-none'} ${className}`}
       >
         <canvas
           ref={canvasRef}
