@@ -45,6 +45,8 @@ async function main() {
     },
     define: {
       'process.env.NODE_ENV': '"production"',
+      'import.meta.env.VITE_TIDE_METERED_PUBLIC_KEY': JSON.stringify(process.env.VITE_TIDE_METERED_PUBLIC_KEY || ''),
+      'import.meta.env.VITE_TIDE_TURN_URL': JSON.stringify(process.env.VITE_TIDE_TURN_URL || ''),
       'import.meta.env.MODE': '"production"',
       'import.meta.env.PROD': 'true',
       'import.meta.env.DEV': 'false',
@@ -57,6 +59,7 @@ async function main() {
 
   const html = [
     '<!doctype html>',
+    '<!-- Bundled PeerJS license\n' + fs.readFileSync(path.join(root, 'src/vendor/peerjs-LICENSE.txt'), 'utf8').trim() + '\n-->',
     '<html lang="en">',
     '<head>',
     '<meta charset="UTF-8">',
