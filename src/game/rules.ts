@@ -1,6 +1,7 @@
 import { getTheme, type ComboTierLevel } from './themes';
 import type {
   GameSettings,
+  MathLevel,
   PersonalBestRecord,
   ResolvedRoundSettings,
   RoundStats,
@@ -193,6 +194,12 @@ export function computeAccuracy(correct: number, totalQuestions: number): number
   return Math.round((correct / totalQuestions) * 100);
 }
 
+const DIFFICULTY_SCORE_PERCENT: Readonly<Record<MathLevel, number>> = {
+  beginner: 100,
+  standard: 115,
+  challenge: 130,
+};
+
 export function summarizeRound(
   stats: RoundStats,
   totalQuestions: number,
@@ -201,9 +208,17 @@ export function summarizeRound(
 ): RoundSummary {
   const accuracy = computeAccuracy(stats.correct, totalQuestions);
   const previousBestScore = previousBest?.score ?? 0;
-  const isNewBest = stats.score > 0 && stats.score > previousBestScore;
+  // Apply once to the full round (including existing bonuses). Keep the
+  // in-game HUD and timing feedback on the original, unboosted scoring rules.
+  const scorePercent = settings.mode === 'sequence' ? 100 : DIFFICULTY_SCORE_PERCENT[settings.mathLevel];
+  const score = Math.round(stats.score * scorePercent / 100);
+  const isNewBest = score > 0 && score > previousBestScore;
   return {
     ...stats,
+    score,
+    ...(settings.mode === 'sequence'
+      ? {}
+      : { difficultyScore: { base: stats.score, multiplier: scorePercent / 100 } }),
     totalQuestions,
     accuracy,
     isNewBest,
