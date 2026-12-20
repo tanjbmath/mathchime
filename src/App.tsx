@@ -1433,6 +1433,7 @@ export default function App() {
       });
 
       const nextStreak = evalTiming.advancesStreak ? prevStreak + 1 : prevStreak;
+      const chainLevelUp = nextStreak > prevStreak && getComboTier(nextStreak).tier > getComboTier(prevStreak).tier;
       const prevTileIdx = sr.litOrder.length > 0 ? sr.litOrder[sr.litOrder.length - 1] : null;
       const nextLit = [...sr.litOrder, tileIndex];
 
@@ -1473,6 +1474,7 @@ export default function App() {
         isWaveClear,
         waveNumber: wave.waveNumber,
         waveBonus: pts.waveBonus,
+        chainLevelUp,
       });
 
       rd.feedbackSeq++;
@@ -1484,6 +1486,7 @@ export default function App() {
           : `${evalTiming.label} · ${tappedValue} · +${pts.total}`,
         points: pts.total,
         streak: nextStreak,
+        sequence: { tier: evalTiming.tier, waveClear: isWaveClear, chainLevelUp },
         createdAt: now,
       });
       setBeeMood(
