@@ -181,6 +181,7 @@ export interface TapFeedback {
   streak?: number;
   tierUp?: boolean;
   beatSlot?: 4 | 5;
+  sequence?: { tier: 'perfect' | 'great' | 'good'; waveClear: boolean; chainLevelUp: boolean };
   tappedIndex?: number;
   correctIndex?: number;
   createdAt: number;

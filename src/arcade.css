@@ -41,3 +41,16 @@
 .hive-btn-secondary:active {
   transform: translateY(2px);
 }
+
+
+/* Pulse Count only: independent grade shapes, with a fixed, quiet feedback row. */
+.sequence-impact-row{height:2rem;display:flex;align-items:center;justify-content:center;min-width:0}
+.sequence-impact{display:flex;align-items:center;justify-content:center;gap:.44rem;max-width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sequence-impact-grade{display:inline-flex;align-items:center;gap:.28rem;padding:.1rem .3rem;font-weight:800;font-size:.72rem;letter-spacing:.075em;text-transform:uppercase;color:var(--text-soft);line-height:1.35}
+.sequence-impact-points{font-size:.75rem;font-weight:800;color:var(--text-primary)}
+.sequence-impact[data-timing-tier=great] .sequence-impact-grade{padding:.16rem .44rem;border:1px solid var(--accent-secondary);border-radius:.35rem;color:var(--accent-secondary);background:var(--bg-surface)}
+.sequence-impact[data-timing-tier=perfect] .sequence-impact-grade{padding:.2rem .56rem;border:3px double #fff3b9;border-radius:.5rem;background:#312446;color:#fff3b9;font-size:.84rem;box-shadow:0 0 10px #ffdfa745}
+.sequence-impact-extra{font-size:.61rem;font-weight:800;text-transform:uppercase;letter-spacing:.05em;border-left:1px solid var(--border-divider-soft);padding-left:.4rem;color:var(--text-primary)}
+.sequence-impact[data-timing-tier=perfect][data-reduced-motion=false] .sequence-impact-grade{animation:sequence-perfect-settle 190ms ease-out both}
+@keyframes sequence-perfect-settle{from{transform:scale(.9);box-shadow:0 0 14px #ffdfa762}to{transform:scale(1);box-shadow:0 0 10px #ffdfa745}}
+@media(prefers-reduced-motion:reduce){.sequence-impact .sequence-impact-grade{animation:none!important}}

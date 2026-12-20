@@ -71,6 +71,7 @@ export const SequenceHud: React.FC<SequenceHudProps> = ({
   const displayTime = Math.max(0, Math.ceil(secondsLeft));
   const justBroke = stats.streak === 0 && feedback?.kind === 'wrong';
   const ruleMeta = SEQUENCE_RULE_META[rule];
+  const hit = feedback?.sequence;
 
   return (
     <div
@@ -108,22 +109,21 @@ export const SequenceHud: React.FC<SequenceHudProps> = ({
               className="text-[10px] sm:text-[11px] font-extrabold tracking-wider uppercase whitespace-nowrap transition-colors"
               style={{ color: combo.hudLabel }}
             >
-              {combo.tier >= 1 ? combo.label : 'Chain'}
+              Chain
             </span>
             <span
               key={justBroke ? `sbrk-${feedback?.id}` : `sst-${stats.streak}`}
               data-testid="hud-streak"
               className={`font-arcade text-2xl sm:text-3xl font-black tabular-nums text-stroke-sm transition-colors ${
-                stats.streak >= 1
+                !reducedMotion && hit?.chainLevelUp
                   ? 'animate-streak-pop'
-                  : justBroke
+                  : !reducedMotion && justBroke
                     ? 'animate-streak-break'
                     : ''
               }`}
               style={{ color: combo.hudText }}
             >
               {stats.streak}
-              {stats.streak >= 2 ? '×' : ''}
             </span>
             <div
               aria-hidden="true"
@@ -132,7 +132,7 @@ export const SequenceHud: React.FC<SequenceHudProps> = ({
               }`}
             >
               <div
-                className="h-full w-full origin-left rounded-full transition-transform duration-200 ease-out"
+                className="h-full w-full origin-left rounded-full transition-transform duration-200 ease-out motion-reduce:transition-none"
                 style={{
                   background: combo.hudBarGradient ?? combo.hudBar,
                   transform: `scaleX(${(stats.streak >= 1 ? Math.max(0.2, combo.progress) : 0).toFixed(3)})`,
@@ -270,30 +270,23 @@ export const SequenceHud: React.FC<SequenceHudProps> = ({
         </div>
       </div>
 
-      {/* Reserved single-line feedback slot */}
-      <div className="h-6 flex items-center justify-center">
-        {feedback ? (
-          <span
-            key={feedback.id}
-            data-testid="tap-feedback"
-            data-feedback-kind={feedback.kind}
-            className={`animate-feedback-rise font-arcade text-sm sm:text-base font-extrabold tracking-wide tabular-nums ${
-              feedback.kind === 'correct'
-                ? combo.tier >= 1
-                  ? ''
-                  : 'text-[var(--accent-gold)]'
-                : feedback.kind === 'info' || feedback.kind === 'early'
-                  ? 'text-[var(--accent-secondary)]'
-                  : 'text-[var(--bad-feedback)]'
-            }`}
-            style={
-              feedback.kind === 'correct' && combo.tier >= 1
-                ? { color: combo.hudText }
-                : undefined
-            }
-          >
-            {feedback.text}
-          </span>
+      {/* Reserved feedback row: the player can read timing without looking at the board. */}
+      <div className="sequence-impact-row" aria-live="off">
+        {feedback && hit ? (
+          <div key={feedback.id} data-testid="tap-feedback" data-feedback-kind="correct"
+            data-timing-tier={hit.tier} data-chain-level-up={hit.chainLevelUp}
+            className="sequence-impact" data-reduced-motion={reducedMotion}>
+            <span className="sequence-impact-grade">
+              {hit.tier === 'perfect' ? <span aria-hidden="true">✦</span> : hit.tier === 'great' ? <span aria-hidden="true">◆</span> : null}
+              {hit.tier}
+            </span>
+            <span className="sequence-impact-points">+{feedback.points}</span>
+            {hit.waveClear ? <span className="sequence-impact-extra">Wave clear</span> :
+              hit.chainLevelUp ? <span className="sequence-impact-extra" style={{ color: combo.hudText }}>{combo.label}</span> : null}
+          </div>
+        ) : feedback ? (
+          <span data-testid="tap-feedback" data-feedback-kind={feedback.kind}
+            className="font-arcade text-sm font-bold text-[var(--bad-feedback)]">{feedback.text}</span>
         ) : (
           <span className="text-xs font-semibold text-[var(--text-muted)] tabular-nums">
             Tap {ruleMeta.sample} on the beat · {bpm} BPM

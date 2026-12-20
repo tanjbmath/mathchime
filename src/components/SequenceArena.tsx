@@ -19,6 +19,7 @@ export interface SequenceHitFxPayload {
   isWaveClear: boolean;
   waveNumber: number;
   waveBonus?: number;
+  chainLevelUp?: boolean;
 }
 
 export interface SequenceArenaHandle {
@@ -163,25 +164,6 @@ interface PrismParticle {
   kind: 'shard' | 'diamond' | 'spark';
 }
 
-interface TetherFlash {
-  fromIdx: number;
-  toIdx: number;
-  age: number;
-  duration: number;
-  color: string;
-}
-
-interface FloatingCallout {
-  x: number;
-  y: number;
-  text: string;
-  sub?: string;
-  color: string;
-  age: number;
-  duration: number;
-  big: boolean;
-}
-
 interface TileAnim {
   press: number; // 0..1 downward spring
   vel: number;
@@ -192,6 +174,8 @@ interface TileAnim {
   dealProgress: number; // 0..1 flip reveal (1 = settled)
   ripple: number; // 0..1 neighbor rim pulse
   rippleColor: string;
+  grade: SequenceTimingTier | null;
+  gradeLife: number;
 }
 
 function makeTileAnims(): TileAnim[] {
@@ -205,6 +189,8 @@ function makeTileAnims(): TileAnim[] {
     dealProgress: 1,
     ripple: 0,
     rippleColor: '#3ef6ff',
+    grade: null,
+    gradeLife: 0,
   }));
 }
 
@@ -310,17 +296,11 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
 
     const animRef = useRef<{
       time: number;
-      camKickX: number;
-      camKickY: number;
-      camKickAge: number;
-      camKickMag: number;
       ringBurst: number;
       themeFlash: number;
       tiles: TileAnim[];
       waves: Shockwave[];
       particles: PrismParticle[];
-      tetherFlashes: TetherFlash[];
-      callouts: FloatingCallout[];
       // Showcase autonomous demo state
       scRule: SequenceRule;
       scTimer: number;
@@ -329,17 +309,11 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       lastRenderedPausedKey: string;
     }>({
       time: 0,
-      camKickX: 0,
-      camKickY: 0,
-      camKickAge: 1,
-      camKickMag: 0,
       ringBurst: 0,
       themeFlash: 0,
       tiles: makeTileAnims(),
       waves: [],
       particles: [],
-      tetherFlashes: [],
-      callouts: [],
       scRule: rule,
       scTimer: 0.25,
       scLit: [],
@@ -386,165 +360,38 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       const pal = REACTOR_PALETTES[propsRef.current.theme];
       const reduced = propsRef.current.reducedMotion;
       const stepColor = colorForStep(payload.stepInWave, pal);
-      const nextColor = colorForStep(payload.stepInWave + 1, pal);
-
+      const inPlay = propsRef.current.interactiveMode === 'play';
       const ta = st.tiles[payload.tileIndex];
       if (ta) {
-        ta.press = 1;
+        ta.press = reduced ? 0 : 0.45;
         ta.vel = 0;
-        ta.flash = 1;
-        ta.flashColor = payload.tier === 'perfect' ? pal.gold : stepColor.hex;
+        ta.flash = payload.tier === 'good' ? 0.25 : 0.36;
+        ta.flashColor = stepColor.hex;
+        ta.grade = inPlay ? payload.tier : null;
+        ta.gradeLife = inPlay ? (payload.tier === 'perfect' ? 0.68 : 0.42) : 0;
       }
-
       if (!lay) return;
+      if (!inPlay) {
+        if (!reduced && payload.isWaveClear) st.ringBurst = 0.55;
+        return;
+      }
       const cell = lay.cells[payload.tileIndex];
       if (!cell) return;
 
-      // Neighbor rim ripple
-      for (const other of lay.cells) {
-        if (other.index === cell.index) continue;
-        const d = Math.hypot(other.cx - cell.cx, other.cy - cell.cy);
-        if (d < lay.hexRadius * 2.5) {
-          st.tiles[other.index].ripple = Math.max(
-            st.tiles[other.index].ripple,
-            payload.tier === 'perfect' ? 0.95 : 0.6
-          );
-          st.tiles[other.index].rippleColor = stepColor.hex;
-        }
+      // Perimeter FX belong to a newly crossed chain tier, never just a held chain.
+      if (!reduced && payload.chainLevelUp) {
+        st.ringBurst = Math.max(st.ringBurst, 0.86);
       }
-
-      if (payload.prevTileIndex !== null && payload.prevTileIndex !== payload.tileIndex) {
-        st.tetherFlashes.push({
-          fromIdx: payload.prevTileIndex,
-          toIdx: payload.tileIndex,
-          age: 0,
-          duration: 0.48,
-          color: payload.tier === 'perfect' ? pal.gold : stepColor.hex,
-        });
-      }
-
-      if (!reduced) {
-        // Primary expanding geometric hex wave
+      if (!reduced && payload.isWaveClear) {
+        st.ringBurst = 1.2;
         st.waves.push({
-          x: cell.cx,
-          y: cell.cy,
-          age: 0,
-          duration: payload.tier === 'perfect' ? 0.56 : 0.44,
-          startR: cell.radius * 0.72,
-          endR: cell.radius * (payload.tier === 'perfect' ? 2.85 : 2.15),
-          color: payload.tier === 'perfect' ? pal.gold : stepColor.hex,
-          rgb: payload.tier === 'perfect' ? pal.coreRgb : stepColor.rgb,
-          chromatic: payload.tier === 'perfect',
-          hex: true,
-          width: payload.tier === 'perfect' ? 4.5 : 3,
+          x: lay.centerX, y: lay.centerY, age: 0, duration: 0.56,
+          startR: lay.ringRadius * 0.88, endR: lay.ringRadius * 1.10,
+          color: pal.gold, rgb: pal.prismRgb, chromatic: false, hex: true, width: 3.4,
         });
-
-        // Secondary rapid circular echo on perfect/great
-        if (payload.tier === 'perfect' || payload.tier === 'great') {
-          st.waves.push({
-            x: cell.cx,
-            y: cell.cy,
-            age: -0.05,
-            duration: 0.46,
-            startR: cell.radius * 0.5,
-            endR: cell.radius * 2.1,
-            color: nextColor.hex,
-            rgb: nextColor.rgb,
-            chromatic: false,
-            hex: false,
-            width: 2.2,
-          });
-        }
-
-        const count =
-          payload.tier === 'perfect'
-            ? Math.min(34, 18 + Math.floor(payload.streak * 1.4))
-            : payload.tier === 'great'
-              ? 13
-              : 7;
-        spawnBurst(
-          cell.cx,
-          cell.cy,
-          stepColor.hex,
-          payload.tier === 'perfect' ? pal.gold : nextColor.hex,
-          count,
-          payload.tier === 'perfect' ? 1.18 : 0.85
-        );
-
-        // Micro impulse camera kick for crisp physical weight
-        if (payload.tier === 'perfect' || payload.isWaveClear) {
-          const ang = Math.random() * Math.PI * 2;
-          st.camKickX = Math.cos(ang);
-          st.camKickY = Math.sin(ang);
-          st.camKickAge = 0;
-          st.camKickMag = payload.isWaveClear ? 5.5 : 2.6;
-        }
-        st.ringBurst = Math.max(st.ringBurst, payload.tier === 'perfect' ? 0.95 : 0.5);
+        spawnBurst(lay.centerX, lay.centerY, pal.gold, pal.prism, 12, 0.57);
       }
 
-      if (payload.isWaveClear) {
-        st.ringBurst = 1.35;
-        if (!reduced) {
-          st.waves.push({
-            x: lay.centerX,
-            y: lay.centerY,
-            age: 0,
-            duration: 0.78,
-            startR: lay.hexRadius * 0.8,
-            endR: lay.ringRadius * 1.24,
-            color: pal.gold,
-            rgb: pal.prismRgb,
-            chromatic: true,
-            hex: true,
-            width: 6,
-          });
-          st.waves.push({
-            x: lay.centerX,
-            y: lay.centerY,
-            age: -0.09,
-            duration: 0.72,
-            startR: lay.hexRadius * 0.5,
-            endR: lay.ringRadius * 1.18,
-            color: pal.prism,
-            rgb: pal.coreRgb,
-            chromatic: false,
-            hex: false,
-            width: 3.5,
-          });
-          spawnBurst(lay.centerX, lay.centerY, pal.gold, pal.prism, 40, 1.45);
-        }
-        st.callouts.push({
-          x: lay.centerX,
-          y: Math.max(48, lay.centerY - lay.ringRadius - 12),
-          text: `WAVE ${payload.waveNumber}!`,
-          sub: `+${payload.points}`,
-          color: pal.gold,
-          age: 0,
-          duration: 1.05,
-          big: true,
-        });
-      } else if (propsRef.current.interactiveMode === 'play') {
-        st.callouts.push({
-          x: cell.cx,
-          y: cell.cy - cell.radius * 0.55,
-          text:
-            payload.tier === 'perfect'
-              ? 'PERFECT'
-              : payload.tier === 'great'
-                ? 'GREAT'
-                : 'GOOD',
-          sub: `+${payload.points}`,
-          color:
-            payload.tier === 'perfect'
-              ? pal.gold
-              : payload.tier === 'great'
-                ? pal.secondary
-                : pal.numeral,
-          age: 0,
-          duration: 0.68,
-          big: payload.tier === 'perfect',
-        });
-      }
     };
 
     useImperativeHandle(ref, () => ({
@@ -557,6 +404,8 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           ta.shake = 1;
           ta.flash = 0.85;
           ta.flashColor = pal.wrong;
+          ta.grade = null;
+          ta.gradeLife = 0;
         }
         if (expectedTileIndex !== null && st.tiles[expectedTileIndex]) {
           st.tiles[expectedTileIndex].ripple = 0.95;
@@ -587,7 +436,9 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
         st.tiles.forEach((ta, i) => {
           ta.dealDelay = reduced ? 0 : i * 0.036;
           ta.dealProgress = reduced ? 1 : 0;
-          ta.flash = reduced ? 0 : 0.45;
+          ta.flash = reduced ? 0 : 0.20;
+          ta.grade = null;
+          ta.gradeLife = 0;
         });
       },
       triggerThemePulse: () => {
@@ -599,8 +450,6 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
         const st = animRef.current;
         st.waves = [];
         st.particles = [];
-        st.tetherFlashes = [];
-        st.callouts = [];
         st.ringBurst = 0;
         st.tiles = makeTileAnims();
       },
@@ -679,7 +528,6 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           st.time += dt;
           st.ringBurst = Math.max(0, st.ringBurst - dt * 2.2);
           st.themeFlash = Math.max(0, st.themeFlash - dt * 2.1);
-          st.camKickAge = Math.min(1, st.camKickAge + dt * 5.2);
 
           // Update showcase autonomous path animation
           if (p.interactiveMode === 'showcase') {
@@ -743,9 +591,10 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
             ta.flash = Math.max(0, ta.flash - dt * 2.4);
             ta.shake = Math.max(0, ta.shake - dt * 3.1);
             ta.ripple = Math.max(0, ta.ripple - dt * 2.4);
+            ta.gradeLife = Math.max(0, ta.gradeLife - dt);
           }
 
-          // Update shockwaves, particles, tether flashes, callouts
+          // Update shockwaves and particles
           for (let i = st.waves.length - 1; i >= 0; i--) {
             st.waves[i].age += dt;
             if (st.waves[i].age >= st.waves[i].duration) st.waves.splice(i, 1);
@@ -763,14 +612,6 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
             pt.vy *= Math.pow(0.08, dt);
             pt.vy += 45 * dt;
             pt.rot += pt.vRot * dt;
-          }
-          for (let i = st.tetherFlashes.length - 1; i >= 0; i--) {
-            st.tetherFlashes[i].age += dt;
-            if (st.tetherFlashes[i].age >= st.tetherFlashes[i].duration) st.tetherFlashes.splice(i, 1);
-          }
-          for (let i = st.callouts.length - 1; i >= 0; i--) {
-            st.callouts[i].age += dt;
-            if (st.callouts[i].age >= st.callouts[i].duration) st.callouts.splice(i, 1);
           }
         }
 
@@ -829,15 +670,6 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
         ctx.save();
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, width, height);
-
-        // Micro camera impulse on PERFECT / wave clears
-        if (!reduced && st.camKickAge < 1 && st.camKickMag > 0) {
-          const decay = Math.pow(1 - st.camKickAge, 2.5);
-          ctx.translate(
-            st.camKickX * st.camKickMag * decay,
-            st.camKickY * st.camKickMag * decay
-          );
-        }
 
         const cx = lay.centerX;
         const cy = lay.centerY;
@@ -928,7 +760,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
         ctx.restore();
 
         // 3. Expanding energy shockwaves underneath the tile faces
-        for (const sw of st.waves) {
+        for (const sw of reduced ? [] : st.waves) {
           if (sw.age < 0) continue;
           const t = sw.age / sw.duration;
           const ease = 1 - Math.pow(1 - t, 3);
@@ -1013,24 +845,39 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           ctx.restore();
         }
 
-        // Fresh link ignition flash beams (also beneath tile glass)
-        for (const tf of st.tetherFlashes) {
-          const fromCell = lay.cells[tf.fromIdx];
-          const toCell = lay.cells[tf.toIdx];
-          if (!fromCell || !toCell) continue;
-          const t = tf.age / tf.duration;
-          const alpha = Math.pow(1 - t, 1.9);
+        // 6. Crystal Shards, Diamonds & Spark Particles
+        for (const pt of reduced ? [] : st.particles) {
+          const t = pt.age / pt.duration;
+          const alpha = Math.pow(1 - t, 1.5);
           ctx.save();
-          ctx.strokeStyle = tf.color;
-          ctx.globalAlpha = alpha * 0.92;
-          ctx.lineWidth = 18 * (1 - t) + 3;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(fromCell.cx, fromCell.cy);
-          ctx.lineTo(toCell.cx, toCell.cy);
-          ctx.stroke();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(pt.rot);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = pt.color;
+          if (pt.kind === 'shard') {
+            ctx.beginPath();
+            ctx.moveTo(pt.size * 1.4, 0);
+            ctx.lineTo(-pt.size * 0.6, -pt.size * 0.45);
+            ctx.lineTo(-pt.size * 0.9, 0);
+            ctx.lineTo(-pt.size * 0.6, pt.size * 0.45);
+            ctx.closePath();
+            ctx.fill();
+          } else if (pt.kind === 'diamond') {
+            ctx.beginPath();
+            ctx.moveTo(0, -pt.size);
+            ctx.lineTo(pt.size * 0.68, 0);
+            ctx.lineTo(0, pt.size);
+            ctx.lineTo(-pt.size * 0.68, 0);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(1.2, pt.size * (1 - t * 0.5)), 0, Math.PI * 2);
+            ctx.fill();
+          }
           ctx.restore();
         }
+
 
         // 5. Flat-top Prism Hex Tiles
         const litIndexMap = new Map<number, number>();
@@ -1143,6 +990,42 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
             ctx.globalAlpha = 1;
           }
 
+          // Grade cues live on the struck tile's rim. A Perfect has two nested
+          // hexes and four-point sparks, so it reads apart from Great without hue.
+          if (ta.gradeLife > 0 && (ta.grade === 'great' || ta.grade === 'perfect')) {
+            const perfect = ta.grade === 'perfect';
+            const duration = perfect ? 0.68 : 0.42;
+            const elapsed = 1 - ta.gradeLife / duration;
+            ctx.save();
+            ctx.globalAlpha = reduced ? 1 : Math.min(1, ta.gradeLife * 4);
+            ctx.strokeStyle = perfect ? '#fff1b0' : pal.secondary;
+            ctx.lineWidth = perfect ? 2.9 : 1.8;
+            tracePoly(ctx, flatHexVertices(0, 0, rOuter * (perfect ? 0.95 : 0.92)));
+            if (!perfect && !reduced) {
+              ctx.setLineDash([rOuter * 1.7, rOuter * 4.3]);
+              ctx.lineDashOffset = -elapsed * rOuter * 3;
+            }
+            ctx.stroke();
+            if (perfect) {
+              ctx.lineWidth = 1.3;
+              tracePoly(ctx, flatHexVertices(0, 0, rOuter * (reduced ? 0.79 : 0.78 + elapsed * 0.06)));
+              ctx.stroke();
+              ctx.fillStyle = '#fff1b0';
+              const sparkle = Math.max(3, rOuter * (reduced ? 0.09 : 0.12 - elapsed * 0.045));
+              for (const dir of [-1, 1]) {
+                const x = dir * rOuter * (reduced ? 0.84 : 0.81 + elapsed * 0.12);
+                tracePoly(ctx, [
+                  {x: x-sparkle, y:0}, {x:x-sparkle*.24,y:-sparkle*.24},
+                  {x, y:-sparkle*1.30}, {x:x+sparkle*.24,y:-sparkle*.24},
+                  {x: x+sparkle, y:0}, {x:x+sparkle*.24,y:sparkle*.24},
+                  {x, y:sparkle*1.30}, {x:x-sparkle*.24,y:sparkle*.24},
+                ]);
+                ctx.fill();
+              }
+            }
+            ctx.restore();
+          }
+
           // Number numeral (crisp oversized tabular Arcade typography)
           const label = String(val);
           const fontSize = Math.round(
@@ -1183,68 +1066,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           ctx.restore();
         }
 
-        // 6. Crystal Shards, Diamonds & Spark Particles
-        for (const pt of st.particles) {
-          const t = pt.age / pt.duration;
-          const alpha = Math.pow(1 - t, 1.5);
-          ctx.save();
-          ctx.translate(pt.x, pt.y);
-          ctx.rotate(pt.rot);
-          ctx.globalAlpha = alpha;
-          ctx.fillStyle = pt.color;
-          if (pt.kind === 'shard') {
-            ctx.beginPath();
-            ctx.moveTo(pt.size * 1.4, 0);
-            ctx.lineTo(-pt.size * 0.6, -pt.size * 0.45);
-            ctx.lineTo(-pt.size * 0.9, 0);
-            ctx.lineTo(-pt.size * 0.6, pt.size * 0.45);
-            ctx.closePath();
-            ctx.fill();
-          } else if (pt.kind === 'diamond') {
-            ctx.beginPath();
-            ctx.moveTo(0, -pt.size);
-            ctx.lineTo(pt.size * 0.68, 0);
-            ctx.lineTo(0, pt.size);
-            ctx.lineTo(-pt.size * 0.68, 0);
-            ctx.closePath();
-            ctx.fill();
-          } else {
-            ctx.beginPath();
-            ctx.arc(0, 0, Math.max(1.2, pt.size * (1 - t * 0.5)), 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.restore();
-        }
 
-        // 7. Floating Kinetic Callouts
-        for (const co of st.callouts) {
-          const t = co.age / co.duration;
-          const easeOut = 1 - Math.pow(1 - Math.min(1, t * 2.5), 3);
-          const alpha = t < 0.25 ? 1 : Math.max(0, 1 - (t - 0.25) / 0.75);
-          const floatY = co.y - t * (co.big ? 44 : 30);
-          ctx.save();
-          ctx.translate(co.x, floatY);
-          const sc = 0.7 + easeOut * (co.big ? 0.42 : 0.3);
-          ctx.scale(sc, sc);
-          ctx.globalAlpha = alpha;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          const mainSize = co.big ? 28 : 17;
-          ctx.font = `900 ${mainSize}px "Avenir Next Rounded", "Avenir Next", system-ui, sans-serif`;
-          ctx.lineWidth = 4.5;
-          ctx.strokeStyle = 'rgba(2, 8, 16, 0.9)';
-          ctx.strokeText(co.text, 0, 0);
-          ctx.fillStyle = co.color;
-          ctx.fillText(co.text, 0, 0);
-          if (co.sub) {
-            ctx.font = `800 ${co.big ? 16 : 13}px "Avenir Next", system-ui, sans-serif`;
-            ctx.lineWidth = 3.5;
-            ctx.strokeText(co.sub, 0, mainSize * 0.72);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillText(co.sub, 0, mainSize * 0.72);
-          }
-          ctx.restore();
-        }
 
         ctx.restore();
         rafId = window.requestAnimationFrame(draw);
