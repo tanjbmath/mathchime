@@ -711,6 +711,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           <Play className="fill-current" aria-hidden="true" />
           Start
         </button>
+        {isCross && (
+          <a
+            className="hive-btn-secondary mx-auto inline-flex min-h-11 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold"
+            href={`?mode=cross&coop=1&size=${settings.crossSize}&op=${settings.operation}&level=${settings.mathLevel}`}
+          >
+            Play with a friend
+          </a>
+        )}
       </section>
       {desktop ? (
         <aside className="home-settings">
