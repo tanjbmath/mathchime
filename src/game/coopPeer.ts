@@ -49,11 +49,13 @@ function awaitCandidates(pc: RTCPeerConnection): Promise<RTCSessionDescriptionIn
   });
 }
 
-export function makeCoopPeer(host: boolean, internet: boolean, callbacks: {
+export type CoopTransportCallbacks = {
   open: () => void;
   message: (msg: RoomMessage) => void;
   status: (status: RoomStatus) => void;
-}) {
+};
+
+export function makeCoopPeer(host: boolean, internet: boolean, callbacks: CoopTransportCallbacks) {
   if (typeof RTCPeerConnection === 'undefined') throw new Error('This browser does not support co-op.');
   // Opt in to STUN for direct connections between different networks.
   // No peer signaling service, TURN credentials, or game data uploads.

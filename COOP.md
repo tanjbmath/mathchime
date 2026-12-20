@@ -4,3 +4,11 @@ In Cross Link, choose the **two-person icon** next to **Start** (labelled **Play
 - Take turns forming an equation from three touching tiles. Invalid and duplicate links don't consume the turn. Pass if you want your friend to try. Lit tiles are reusable. Light every tile together to win. There’s no timer, bonus round, ranked score, or account.
 - Connection loss pauses the shared board; leaving or a terminal failure ends the room. Sessions are temporary and aren’t recovered after reload. Solo modes, existing saves and leaderboards are unchanged.
 - Signaling is exchanged manually and game moves use a reliable ordered WebRTC data channel. See [MDN: data channels](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels) and [MDN: WebRTC connectivity](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Connectivity).
+
+## Six-character online rooms (preview)
+
+Two players open Cross Link Co-op on their respective networks. The host selects **Create room code**, shares six characters privately, and selects **Accept** only once their friend confirms they tried to join. The code expires after five minutes. **Use manual invite** remains available for local pairing without a signalling service. No sign-in is required for either player.
+
+This preview uses PeerJS 1.5.5 (MIT) and the default PeerJS Cloud signalling service, as in Lumvee: Epochs. It explicitly uses Google STUN for direct connections; it does not rely on the older TURN entries bundled in the library. Short codes alone do not help when a direct network path is blocked. To enable relaying, set optional build variable `VITE_TIDE_TURN_URL` to an HTTPS endpoint returning `{"iceServers":[...]}` with time-limited TURN credentials. Omit long-lived provider keys from all browser files, git history and GitHub Pages deployment artefacts. The endpoint should restrict its allowed origins and apply abuse limits and provider quotas; CORS alone is not authentication.
+
+Before claiming cross-network release, verify a completed turn from home Wi-Fi to cellular data, plus a forced-relay test against the configured service showing a nominated relay candidate in WebRTC stats. Once verified, no player should need to change the network settings.
