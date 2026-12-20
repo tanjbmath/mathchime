@@ -4,8 +4,8 @@
   position: relative;
   z-index: 10;
   width: 100%;
-  min-height: 100dvh;
-  max-height: 100dvh;
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
@@ -55,7 +55,7 @@
   position: relative;
   width: 100%;
   flex: 1 1 auto;
-  min-height: 220px;
+  min-height: 0;
   max-height: 430px;
   padding: 4px 0 8px;
   display: flex;
@@ -348,6 +348,9 @@
 
 /* Mobile bottom sheet opener + dialog */
 .home-grip {
+  touch-action: none;
+  cursor: grab;
+  outline-offset: -3px;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -369,10 +372,23 @@
 }
 
 .home-handle {
-  width: 40px;
+  width: 46px;
   height: 4px;
   border-radius: 9999px;
-  background-color: var(--border-btn);
+  background-color: var(--accent-secondary);
+}
+
+.home-opener[data-calm="false"] .home-handle {
+  animation: grip-hint 2.4s ease-in-out infinite;
+}
+
+@keyframes grip-hint {
+  0%, 32%, 100% { transform: translateY(0); }
+  16% { transform: translateY(-5px); }
+}
+
+.home-opener:has(+ dialog[open], + dialog[data-preview]) {
+  opacity: 0;
 }
 
 .home-opener {
@@ -391,22 +407,50 @@
 }
 
 dialog.home-settings {
-  margin: auto auto 0 auto;
-  max-width: min(480px, 100vw);
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 21;
+  margin: 0 auto;
+  max-width: min(460px, 100vw);
   width: 100%;
   max-height: 86dvh;
-  overflow-y: auto;
-  border-radius: 24px 24px 0 0;
-  padding: 10px 18px max(18px, env(safe-area-inset-bottom));
+  overflow: hidden;
+  gap: 0;
+  border-radius: 20px 20px 0 0;
+  padding: 0 16px;
   border-bottom: none;
 }
 
-dialog.home-settings:not([open]) {
+dialog.home-settings .home-controls {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 2px max(18px, env(safe-area-inset-bottom));
+}
+
+dialog.home-settings[data-preview]:not([open]) {
+  pointer-events: none;
+}
+
+dialog.home-settings:not([open]):not([data-preview]) {
   display: none;
 }
 
 dialog.home-settings::backdrop {
   background: rgba(2, 10, 18, 0.65);
+  transition: opacity 180ms;
+}
+
+dialog.home-settings[data-closing]::backdrop {
+  opacity: 0;
+}
+
+@starting-style {
+  dialog.home-settings[open]::backdrop { opacity: 0; }
+}
+
+dialog.home-settings .home-grip {
+  border-radius: 16px;
+  outline-offset: -3px;
 }
 
 dialog.home-settings header {
@@ -436,4 +480,38 @@ dialog.home-settings header {
 .home-close:hover {
   color: var(--text-primary);
   border-color: var(--border-btn-hover);
+}
+
+@media (max-height: 640px) {
+  .home-preview { gap: 6px; }
+  .home .home-title { width: min(220px, 67vw); }
+  .home-start { height: 46px; }
+  .home-mode p { font-size: 12px; }
+}
+
+@media (min-width: 550px) and (max-height: 540px) {
+  .home-preview {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: repeat(4, auto);
+    align-content: center;
+    justify-items: center;
+    column-gap: 16px;
+  }
+  .home-stage { grid-area: 1 / 1 / 5 / 2; height: 100%; }
+  .home-start { width: min(230px, 100%); }
+  .home-mode h1 { font-size: 19px; }
+  .home .home-title { width: min(210px, 100%); }
+  .leader-strip .leader-best { font-size: 10px; }
+  .leader-strip .leader-best strong { font-size: 14px; }
+}
+
+@media (max-width: 549px) and (max-height: 550px) {
+  .home { padding-top: max(6px, env(safe-area-inset-top)); }
+  .home .home-title { width: 140px; }
+  .home-mode p { display: none; }
+  .home-mode .home-dots { margin-top: 6px; }
+  .home-preview { gap: 4px; }
+  .home-stage { padding-block: 0; }
+  .home-mascot { transform: scale(.6); }
 }

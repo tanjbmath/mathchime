@@ -14,7 +14,6 @@ import {
   VolumeX,
   Waves,
   Settings2,
-  X,
   Music,
   Music2,
 } from 'lucide-react';
@@ -57,6 +56,9 @@ import { HoneycombArena, type HoneycombArenaHandle } from './HoneycombArena';
 import { SequenceArena, type SequenceArenaHandle } from './SequenceArena';
 import { RoboBee } from './RoboBee';
 import { useModeCarousel } from './useModeCarousel';
+import { SettingsDrawer } from './SettingsDrawer';
+import { Leaderboard } from './Leaderboard';
+import { MATH_LEVELS, MODE_META } from './homeOptions';
 import { TitleEmblem } from './TitleEmblem';
 
 interface StartScreenProps {
@@ -91,28 +93,7 @@ const OPERATIONS: readonly { id: Operation; short: string; name: string }[] = [
   { id: 'mixed', short: 'Mix', name: 'Mixed' },
 ];
 
-const MATH_LEVELS: readonly { id: MathLevel; label: string }[] = [
-  { id: 'beginner', label: 'Basic' },
-  { id: 'standard', label: 'Mid' },
-  { id: 'challenge', label: 'Hard' },
-];
-
 const CELL_COUNTS: readonly CellCount[] = [3, 5, 7];
-
-const MODE_META: Record<GameMode, { label: string; tagline: string }> = {
-  rhythm: {
-    label: 'Beat Tap',
-    tagline: 'Tap the answer on beat 4 or 5',
-  },
-  cross: {
-    label: 'Cross Link',
-    tagline: 'Link 3 touching tiles to make an equation',
-  },
-  sequence: {
-    label: 'Pulse Count',
-    tagline: 'Tap numbers in order on the beat',
-  },
-};
 
 export const StartScreen: React.FC<StartScreenProps> = ({
   settings,
@@ -238,60 +219,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     []
   );
   const [desktop, setDesktop] = useState(desktopMedia.matches);
-  const sheet = useRef<HTMLDialogElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const dragOrigin = useRef<number | null>(null);
-  const dragged = useRef(false);
-
   useEffect(() => {
     const resize = () => {
       setDesktop(desktopMedia.matches);
-      setExpanded(false);
     };
     desktopMedia.addEventListener('change', resize);
     return () => desktopMedia.removeEventListener('change', resize);
   }, [desktopMedia]);
-
-  // Keep the rest of the page interactive until the player commits to opening the sheet.
-  const gripEvents = {
-    onPointerDown(e: React.PointerEvent<HTMLButtonElement>) {
-      if (!e.isPrimary || e.button !== 0) return;
-      dragOrigin.current = e.clientY;
-      dragged.current = false;
-      e.currentTarget.setPointerCapture(e.pointerId);
-    },
-    onPointerMove(e: React.PointerEvent<HTMLButtonElement>) {
-      const dialog = sheet.current;
-      if (!dialog || dragOrigin.current === null || !e.isPrimary) return;
-      const dy = e.clientY - dragOrigin.current;
-      if (Math.abs(dy) < 5 && !dragged.current) return;
-      dragged.current = true;
-      dialog.dataset.dragging = 'true';
-      dialog.style.transform = expanded
-        ? `translateY(${Math.max(0, dy)}px)`
-        : `translateY(max(0px, calc(100% - ${Math.max(0, -dy) + e.currentTarget.offsetHeight}px)))`;
-    },
-    onLostPointerCapture() {
-      const dialog = sheet.current;
-      dragOrigin.current = null;
-      if (!dialog) return;
-      delete dialog.dataset.dragging;
-      dialog.style.transform = '';
-    },
-    onPointerUp(e: React.PointerEvent<HTMLButtonElement>) {
-      if (dragOrigin.current === null || !e.isPrimary || !dragged.current) return;
-      const dy = e.clientY - dragOrigin.current;
-      if (expanded && dy > 35) sheet.current?.close();
-      if (!expanded && dy < -24) sheet.current?.showModal();
-      setExpanded(!!sheet.current?.open);
-    },
-    onClick(e: React.MouseEvent<HTMLButtonElement>) {
-      if (dragged.current && e.detail) return;
-      if (expanded) sheet.current?.close();
-      else sheet.current?.showModal();
-      setExpanded(!!sheet.current?.open);
-    },
-  };
 
   const controls = (
     <section aria-label="Game setup" className="home-controls">
@@ -609,6 +543,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     <main className="home" data-desktop={desktop}>
       <section aria-label="Game mode preview" className="home-preview">
         <TitleEmblem theme={theme} className="home-title" />
+        <Leaderboard />
         <div className="home-stage" {...events}>
           <div aria-hidden="true" className="home-orbit" />
           <div
@@ -768,44 +703,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           {controls}
         </aside>
       ) : (
-        <>
-          <button
-            type="button"
-            className="home-grip home-opener"
-            data-testid="settings-toggle"
-            aria-expanded={expanded}
-            aria-controls="game-settings"
-            aria-haspopup="dialog"
-            {...gripEvents}
-          >
-            <span className="home-handle" />
-            <span><Settings2 size={16} aria-hidden="true" /> Settings</span>
-          </button>
-          <dialog
-            ref={sheet}
-            id="game-settings"
-            className="home-settings"
-            aria-labelledby="game-settings-title"
-            onClose={() => setExpanded(false)}
-            onClick={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              if (e.target === e.currentTarget && (e.clientY < rect.top || e.clientX < rect.left || e.clientX > rect.right)) {
-                e.currentTarget.close();
-              }
-            }}
-          >
-            <header>
-              <button type="button" className="home-grip" aria-label="Collapse settings" {...gripEvents}>
-                <span className="home-handle" />
-                <span className="font-arcade" id="game-settings-title">Settings</span>
-              </button>
-              <button type="button" className="home-close" aria-label="Close settings" onClick={() => sheet.current?.close()}>
-                <X size={18} strokeWidth={3} aria-hidden="true" />
-              </button>
-            </header>
-            {controls}
-          </dialog>
-        </>
+        <SettingsDrawer reducedMotion={reducedMotion}>{controls}</SettingsDrawer>
       )}
     </main>
   );

@@ -89,6 +89,7 @@ export interface RoundSummary extends RoundStats {
   totalQuestions: number;
   accuracy: number;
   isNewBest: boolean;
+  modeRank?: number;
   previousBestScore: number;
   boardsCleared?: number;
   endedNoMoves?: boolean;

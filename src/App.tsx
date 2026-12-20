@@ -590,7 +590,7 @@ export default function App() {
         computed.sequenceWaves = seqRef.current.wavesCleared;
         computed.sequenceMaxNum = seqRef.current.maxNumberHit;
       }
-      const { isNewConfigBest } = recordRoundBest(rd.roundSettings, {
+      const { isNewConfigBest, modeRank } = recordRoundBest(rd.roundSettings, {
         score: computed.score,
         accuracy: computed.accuracy,
         bestStreak: computed.bestStreak,
@@ -598,6 +598,7 @@ export default function App() {
         updatedAt: Date.now(),
       });
       computed.isNewBest = isNewConfigBest;
+      computed.modeRank = modeRank;
 
       setPersonalBest(getPersonalBest(rd.roundSettings));
       setSummary(computed);

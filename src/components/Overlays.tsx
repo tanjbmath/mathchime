@@ -1,9 +1,10 @@
 import React from 'react';
-import { Home, Play, RotateCcw } from 'lucide-react';
+import { Home, Play, RotateCcw, Trophy } from 'lucide-react';
 import { operationLabel } from '../game/questions';
 import { SEQUENCE_RULE_META } from '../game/sequence';
 import { getTrack } from '../game/tracks';
 import type { GameMode, RoundSummary, ThemeId } from '../game/types';
+import { MODE_META } from './homeOptions';
 import { RoboBee } from './RoboBee';
 
 interface PauseModalProps {
@@ -137,9 +138,9 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
       aria-labelledby="results-heading"
       data-testid="results-modal"
       data-end-reason={isCross ? (endedNoMoves ? 'no-moves' : summary.bonusLinks !== undefined ? 'bonus-time' : 'time') : 'complete'}
-      className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[var(--bg-scrim)] overflow-y-auto"
+      className="fixed inset-0 z-30 flex items-start justify-center p-4 bg-[var(--bg-scrim)] overflow-y-auto"
     >
-      <div className="hive-plaque w-full max-w-[400px] rounded-2xl p-6 sm:p-7 flex flex-col items-center gap-5 text-center">
+      <div className="hive-plaque my-auto w-full max-w-[400px] rounded-2xl p-6 sm:p-7 flex flex-col items-center gap-5 text-center">
         <RoboBee
           mood={endedNoMoves || hiveLit || summary.accuracy >= 70 ? 'celebrate' : 'happy'}
           streak={summary.bestStreak}
@@ -185,6 +186,12 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           >
             {summary.score}
           </span>
+          {summary.modeRank && (
+            <span className="inline-flex items-center gap-1 mt-2 text-sm font-bold text-[var(--accent-gold)]">
+              <Trophy size={15} aria-hidden="true" />
+              #{summary.modeRank} in {MODE_META[summary.settings.mode].label}
+            </span>
+          )}
           {!summary.isNewBest && summary.previousBestScore > 0 && (
             <span className="text-xs text-[var(--text-muted)] tabular-nums mt-1.5">
               Personal best: {summary.previousBestScore}
