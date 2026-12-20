@@ -1215,3 +1215,40 @@ test('Pulse Count waves are distinct, shuffled, contain all 7 targets, and evalu
     settingsBestKey({ mode: 'sequence', sequenceRule: 'even', operation: 'add', mathLevel: 'beginner', cellCount: 5 })
   );
 });
+
+test('Beat Tap and Cross Link apply the level multiplier once at round end', () => {
+  const raw = { ...createInitialStats(), score: 375, correct: 3 };
+  for (const mode of ['rhythm', 'cross'] as const) {
+    for (const [mathLevel, multiplier, score] of [
+      ['beginner', 1, 375],
+      ['standard', 1.15, 431],
+      ['challenge', 1.30, 488],
+    ] as const) {
+      const settings = { ...DEFAULT_SETTINGS, mode, mathLevel, trackId: 'driftwood-lullaby' as const };
+      const summary = summarizeRound(raw, 4, settings, {
+        score: 400, accuracy: 75, bestStreak: 2, correct: 3, updatedAt: 0,
+      });
+      assert.equal(summary.score, score);
+      assert.deepEqual(summary.difficultyScore, { base: 375, multiplier });
+      assert.equal(summary.previousBestScore, 400);
+      assert.equal(summary.isNewBest, score > 400);
+      assert.equal(summary.accuracy, 75);
+      assert.equal(raw.score, 375);
+      const empty = summarizeRound(createInitialStats(), 4, settings);
+      assert.equal(empty.score, 0);
+      assert.equal(empty.isNewBest, false);
+    }
+  }
+});
+
+test('Pulse Count scores do not change at any beat speed', () => {
+  for (const mathLevel of ['beginner', 'standard', 'challenge'] as const) {
+    const summary = summarizeRound(
+      { ...createInitialStats(), score: 375, correct: 3 },
+      3,
+      { ...DEFAULT_SETTINGS, mode: 'sequence', mathLevel, trackId: 'driftwood-lullaby' },
+    );
+    assert.equal(summary.score, 375);
+    assert.equal(summary.difficultyScore, undefined);
+  }
+});

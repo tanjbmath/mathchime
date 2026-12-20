@@ -4,7 +4,7 @@ import { operationLabel } from '../game/questions';
 import { SEQUENCE_RULE_META } from '../game/sequence';
 import { getTrack } from '../game/tracks';
 import type { GameMode, RoundSummary, ThemeId } from '../game/types';
-import { MODE_META } from './homeOptions';
+import { MATH_LEVELS, MODE_META } from './homeOptions';
 import { RoboBee } from './RoboBee';
 
 interface PauseModalProps {
@@ -94,6 +94,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   const isCross = summary.settings.mode === 'cross';
   const isSequence = summary.settings.mode === 'sequence';
   const track = getTrack(summary.settings.trackId);
+  const levelLabel = MATH_LEVELS.find(level => level.id === summary.settings.mathLevel)?.label;
   const topHeadline =
     theme === 'ember'
       ? 'Ember Master!'
@@ -186,6 +187,14 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           >
             {summary.score}
           </span>
+          {summary.difficultyScore && (
+            <span data-testid="results-difficulty-score" className="mt-2 text-xs font-semibold leading-snug text-[var(--text-muted)] tabular-nums">
+              {levelLabel}: {summary.difficultyScore.base} × {summary.difficultyScore.multiplier.toFixed(2)}
+              {summary.score > summary.difficultyScore.base && (
+                <span className="text-[var(--accent-secondary)]"> (+{summary.score - summary.difficultyScore.base})</span>
+              )}
+            </span>
+          )}
           {summary.modeRank && (
             <span className="inline-flex items-center gap-1 mt-2 text-sm font-bold text-[var(--accent-gold)]">
               <Trophy size={15} aria-hidden="true" />
