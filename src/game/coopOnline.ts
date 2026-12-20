@@ -80,6 +80,18 @@ export async function iceConfig(endpoint: string, signal: AbortSignal, fetcher =
   return {iceServers};
 }
 
+export async function onlineIce(endpoint: string, meteredKey: string, signal: AbortSignal, loadMetered = meteredIce): Promise<RTCConfiguration> {
+  const direct = await iceConfig('',signal);
+  try {
+    if (endpoint) return await iceConfig(endpoint,signal);
+    if (meteredKey) direct.iceServers?.push(...await loadMetered(meteredKey,signal));
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // A relay outage or quota cap must not disable direct pairing.
+  }
+  return direct;
+}
+
 export function makeOnlineRoom(host: boolean, joinCode: string, cb: Callback) {
   const controller = new AbortController();
   let peer: Network | undefined;
@@ -145,11 +157,9 @@ export function makeOnlineRoom(host: boolean, joinCode: string, cb: Callback) {
     try {
       // Initialised only when someone chooses online co-op; nothing is requested during solo play.
       const endpoint = import.meta.env?.VITE_TIDE_TURN_URL || '';
-      const config = await iceConfig(endpoint, controller.signal);
       const meteredKey = import.meta.env?.VITE_TIDE_METERED_PUBLIC_KEY || '';
-      if (!endpoint && meteredKey) {
-        config.iceServers?.push(...await meteredIce(meteredKey,controller.signal));
-      }
+      const config = await onlineIce(endpoint,meteredKey,controller.signal);
+      if (closed) return;
       await import('../vendor/peerjs-1.5.5.min.js');
       if (closed) return;
       const Factory = (window as unknown as {Peer: PeerFactory}).Peer;

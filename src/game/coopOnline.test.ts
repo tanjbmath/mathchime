@@ -46,3 +46,10 @@ test('Metered online mode reads the welcome TURN list and closes without transmi
   assert.equal(closed,true);
   await assert.rejects(meteredIce('sk_secret_not_browser_safe',new AbortController().signal,Fake as unknown as typeof WebSocket));
 });
+
+test('a Metered outage does not prevent direct short-code pairing', async () => {
+  const {onlineIce} = await import('./coopOnline');
+  const result = await onlineIce('', 'pk_live_unittestpublickey', new AbortController().signal,
+    async () => { throw new Error('quota or network failure'); });
+  assert.deepEqual(result.iceServers,[{urls:'stun:stun.l.google.com:19302'}]);
+});
