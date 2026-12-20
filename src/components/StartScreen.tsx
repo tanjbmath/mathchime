@@ -10,6 +10,7 @@ import {
   Shuffle,
   Sparkles,
   Square,
+  Users,
   Volume2,
   VolumeX,
   Waves,
@@ -701,24 +702,32 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             <ChevronRight size={26} strokeWidth={3} aria-hidden="true" />
           </button>
         </div>
-        <button
-          type="button"
-          data-start="true"
-          onClick={onStart}
-          className="home-start hive-cta font-arcade"
-          aria-keyshortcuts="Enter Space"
-        >
-          <Play className="fill-current" aria-hidden="true" />
-          Start
-        </button>
-        {isCross && (
-          <a
-            className="hive-btn-secondary mx-auto inline-flex min-h-11 items-center justify-center rounded-xl px-4 py-2 text-sm font-bold"
-            href={`?mode=cross&coop=1&size=${settings.crossSize}&op=${settings.operation}&level=${settings.mathLevel}`}
+        <div className="home-start-row" data-coop={isCross ? 'true' : undefined}>
+          <button
+            type="button"
+            data-start="true"
+            onClick={onStart}
+            className="home-start hive-cta font-arcade"
+            aria-keyshortcuts="Enter Space"
           >
-            Play with a friend
-          </a>
-        )}
+            <Play className="fill-current" aria-hidden="true" />
+            Start
+          </button>
+          {isCross && (
+            <a
+              className="home-coop hive-btn-secondary"
+              href={`?mode=cross&coop=1&size=${settings.crossSize}&op=${settings.operation}&level=${settings.mathLevel}`}
+              title="Play with a friend"
+              aria-label="Play with a friend"
+              onKeyDown={event => {
+                // The global Start shortcut must not intercept this link.
+                if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+              }}
+            >
+              <Users size={21} strokeWidth={2.3} aria-hidden="true" focusable="false" />
+            </a>
+          )}
+        </div>
       </section>
       {desktop ? (
         <aside className="home-settings">

@@ -199,6 +199,37 @@
   flex-shrink: 0;
 }
 
+/* Keep the primary action prominent and co-op on the same row. */
+.home-start-row {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 0;
+  gap: 10px;
+}
+.home-start-row[data-coop="true"] {
+  width: min(100%, calc(min(260px, 76vw) + 54px));
+}
+.home-start-row[data-coop="true"] .home-start {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.home-coop {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  color: var(--accent-secondary);
+}
+.home-coop:focus-visible {
+  outline: 2px solid var(--accent-secondary);
+  outline-offset: 3px;
+}
+
 /* Settings Panel (desktop aside + mobile dialog) */
 .home-settings {
   width: 100%;
@@ -499,6 +530,8 @@ dialog.home-settings header {
     column-gap: 16px;
   }
   .home-stage { grid-area: 1 / 1 / 5 / 2; height: 100%; }
+  .home-start-row { width: min(230px, 100%); }
+  .home-start-row[data-coop="true"] { width: min(284px, 100%); }
   .home-start { width: min(230px, 100%); }
   .home-mode h1 { font-size: 19px; }
   .home .home-title { width: min(210px, 100%); }
