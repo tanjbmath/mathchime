@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -56,6 +56,7 @@ import { CrossNumberArena, type CrossNumberArenaHandle } from './CrossNumberAren
 import { HoneycombArena, type HoneycombArenaHandle } from './HoneycombArena';
 import { SequenceArena, type SequenceArenaHandle } from './SequenceArena';
 import { RoboBee } from './RoboBee';
+import { useModeCarousel } from './useModeCarousel';
 import { TitleEmblem } from './TitleEmblem';
 
 interface StartScreenProps {
@@ -139,21 +140,16 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const hiveRef = useRef<HoneycombArenaHandle | null>(null);
   const crossShowcaseRef = useRef<CrossNumberArenaHandle | null>(null);
   const sequenceShowcaseRef = useRef<SequenceArenaHandle | null>(null);
-  const carouselRef = useRef<HTMLDivElement | null>(null);
   const prevThemeRef = useRef<ThemeId>(theme);
-  const didMountCarouselRef = useRef(false);
-  const programmaticUntilRef = useRef(0);
-  const scrollTimerRef = useRef<number | null>(null);
-  const swipeDragRef = useRef<{ id: number; x: number; y: number; dragging: boolean } | null>(null);
+  const { track, slideStyle, prevMode, nextMode, events } = useModeCarousel(
+    settings.mode, onSelectMode, reducedMotion
+  );
 
   const themeDef = getTheme(theme);
   const ThemeIcon = theme === 'ember' ? Flame : theme === 'aurora' ? MoonStar : Waves;
   const isCross = settings.mode === 'cross';
   const isSequence = settings.mode === 'sequence';
   const isRhythm = settings.mode === 'rhythm';
-  const modeIndex = GAME_MODES.indexOf(settings.mode);
-  const prevMode = GAME_MODES[(modeIndex - 1 + GAME_MODES.length) % GAME_MODES.length];
-  const nextMode = GAME_MODES[(modeIndex + 1) % GAME_MODES.length];
   const activeModeMeta = MODE_META[settings.mode];
 
   useEffect(() => {
@@ -164,92 +160,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       sequenceShowcaseRef.current?.triggerThemePulse();
     }
   }, [theme]);
-
-  // Keep the horizontal scroll-snap track synced when settings.mode changes externally
-  const scrollToMode = useCallback((mode: GameMode, behavior: ScrollBehavior) => {
-    const el = carouselRef.current;
-    if (!el || el.clientWidth <= 0) return;
-    const targetLeft = GAME_MODES.indexOf(mode) * el.clientWidth;
-    if (Math.abs(el.scrollLeft - targetLeft) < 2) return;
-    programmaticUntilRef.current = performance.now() + (behavior === 'smooth' ? 420 : 80);
-    el.scrollTo({ left: targetLeft, behavior });
-  }, []);
-
-  useEffect(() => {
-    const behavior: ScrollBehavior =
-      !didMountCarouselRef.current || reducedMotion ? 'auto' : 'smooth';
-    didMountCarouselRef.current = true;
-    scrollToMode(settings.mode, behavior);
-  }, [settings.mode, reducedMotion, scrollToMode]);
-
-  // Keep active slide snapped cleanly when the viewport resizes
-  useEffect(() => {
-    const el = carouselRef.current;
-    if (!el) return;
-    const onResize = () => scrollToMode(settings.mode, 'auto');
-    const ro = new ResizeObserver(onResize);
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
-    };
-  }, [settings.mode, scrollToMode]);
-
-  const handleCarouselScroll = () => {
-    const el = carouselRef.current;
-    if (!el || el.clientWidth <= 0) return;
-    if (swipeDragRef.current?.dragging || performance.now() < programmaticUntilRef.current) return;
-    if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
-    scrollTimerRef.current = window.setTimeout(() => {
-      const node = carouselRef.current;
-      if (!node || node.clientWidth <= 0) return;
-      const idx = Math.max(
-        0,
-        Math.min(GAME_MODES.length - 1, Math.round(node.scrollLeft / node.clientWidth))
-      );
-      const nextMode = GAME_MODES[idx];
-      if (nextMode !== settings.mode) {
-        onSelectMode(nextMode);
-      }
-    }, 90);
-  };
-
-  // Capture only horizontal drags so taps still reach the preview buttons.
-  // A single gesture advances one mode, including across the ends of the list.
-  const handleCarouselPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!e.isPrimary || e.button !== 0) return;
-    swipeDragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dragging: false };
-  };
-
-  const handleCarouselPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = swipeDragRef.current;
-    if (!drag || drag.id !== e.pointerId) return;
-    const el = e.currentTarget;
-    const dx = e.clientX - drag.x;
-    if (!drag.dragging) {
-      if (Math.abs(dx) < 9 || Math.abs(dx) < Math.abs(e.clientY - drag.y) * 1.25) return;
-      drag.dragging = true;
-      if (scrollTimerRef.current !== null) window.clearTimeout(scrollTimerRef.current);
-      el.setPointerCapture(e.pointerId);
-      el.style.scrollSnapType = 'none';
-    }
-    el.scrollLeft = modeIndex * el.clientWidth - dx;
-  };
-
-  const finishSwipe = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.type === 'lostpointercapture' && e.target !== e.currentTarget) return;
-    const drag = swipeDragRef.current;
-    if (!drag || drag.id !== e.pointerId) return;
-    swipeDragRef.current = null;
-    if (!drag.dragging) return;
-    e.currentTarget.style.scrollSnapType = '';
-    const dx = e.clientX - drag.x;
-    if (e.type === 'pointerup' && Math.abs(dx) >= 40) {
-      onSelectMode(dx < 0 ? nextMode : prevMode);
-    } else {
-      scrollToMode(settings.mode, reducedMotion ? 'auto' : 'smooth');
-    }
-  };
 
   const showcaseCross = useMemo(
     () => getShowcaseCrossData(settings.operation),
@@ -699,28 +609,23 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     <main className="home" data-desktop={desktop}>
       <section aria-label="Game mode preview" className="home-preview">
         <TitleEmblem theme={theme} className="home-title" />
-        <div className="home-stage">
+        <div className="home-stage" {...events}>
           <div aria-hidden="true" className="home-orbit" />
           <div
-            ref={carouselRef}
+            ref={track}
             data-testid="mode-carousel"
             data-mode={settings.mode}
-            onScroll={handleCarouselScroll}
-            onPointerDown={handleCarouselPointerDown}
-            onPointerMove={handleCarouselPointerMove}
-            onPointerUp={finishSwipe}
-            onPointerCancel={finishSwipe}
-            onLostPointerCapture={finishSwipe}
             aria-roledescription="carousel"
             aria-label="Swipe sideways to choose a game mode"
-            className="w-full h-full overflow-x-auto touch-pan-y overscroll-x-contain snap-x snap-mandatory no-scrollbar flex items-stretch select-none"
+            className="relative w-full h-full select-none"
           >
             {/* Slide 1: Beat Tap (rhythm mode) */}
             <div
               aria-hidden={!isRhythm}
               inert={!isRhythm}
               data-testid="mode-slide-rhythm"
-              className="w-full shrink-0 snap-center snap-always flex items-center justify-center"
+              style={slideStyle('rhythm')}
+              className="absolute inset-0 flex items-center justify-center"
             >
               <HoneycombArena
                 ref={hiveRef}
@@ -749,7 +654,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               aria-hidden={!isCross}
               inert={!isCross}
               data-testid="mode-slide-cross"
-              className="w-full shrink-0 snap-center snap-always flex items-center justify-center"
+              style={slideStyle('cross')}
+              className="absolute inset-0 flex items-center justify-center"
             >
               <CrossNumberArena
                 ref={crossShowcaseRef}
@@ -775,7 +681,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               aria-hidden={!isSequence}
               inert={!isSequence}
               data-testid="mode-slide-sequence"
-              className="w-full shrink-0 snap-center snap-always flex items-center justify-center"
+              style={slideStyle('sequence')}
+              className="absolute inset-0 flex items-center justify-center"
             >
               <SequenceArena
                 ref={sequenceShowcaseRef}
@@ -806,7 +713,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             />
           </div>
         </div>
-        <div className="home-mode">
+        <div className="home-mode" {...events}>
           <button
             type="button"
             data-testid="mode-prev-btn"
