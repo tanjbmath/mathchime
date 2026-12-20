@@ -4,6 +4,7 @@ import { SpaceBackdrop } from './SpaceBackdrop';
 import { loadPreferences } from '../game/storage';
 import { operationLabel } from '../game/questions';
 import { decodeSignal, makeCoopPeer } from '../game/coopPeer';
+import { answerShortRoom, closeShortRoom, createShortRoom, joinShortRoom, roomCode, roomEndpoint, waitForShortReply } from '../game/shortRooms';
 import {
   applyCoopMove, createCoopMatch, PROTOCOL, validSetup, whoseTurn,
   type CoopMatch, type CoopMove, type CoopSetup, type Peer, type RoomMessage, type TilePath,
@@ -21,6 +22,9 @@ const rejectText = {
 
 export function CoopCross() {
   const [{theme, reducedMotion}] = useState(loadPreferences);
+  const [endpoint] = useState(roomEndpoint);
+  const [manual, setManual] = useState(false);
+  const short = Boolean(endpoint && !manual);
   const [role, setRole] = useState<Peer>('host');
   const [internet, setInternet] = useState(false);
   const [phase, setPhase] = useState<'setup' | 'pairing' | 'play' | 'lost'>('setup');
@@ -34,7 +38,10 @@ export function CoopCross() {
   const [copied, setCopied] = useState('');
   const peerRef = useRef<ReturnType<typeof makeCoopPeer> | null>(null);
   const matchRef = useRef<CoopMatch | null>(null);
-  const outputRef = useRef<HTMLTextAreaElement>(null);
+  const outputRef = useRef<HTMLTextAreaElement | HTMLInputElement>(null);
+  const shortAbort = useRef<AbortController | null>(null);
+  const shortSeat = useRef<{code:string;token:string} | null>(null);
+  const guestTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connRef = useRef(false);
   const pendingRef = useRef(false);
 
@@ -50,7 +57,16 @@ export function CoopCross() {
     connRef.current = value;
     setConnected(value);
   }
+  function cancelShort(release = true) {
+    if (guestTimeout.current !== null) clearTimeout(guestTimeout.current);
+    guestTimeout.current = null;
+    shortAbort.current?.abort();
+    shortAbort.current = null;
+    if (release && endpoint && shortSeat.current) closeShortRoom(endpoint,shortSeat.current);
+    shortSeat.current = null;
+  }
   function stop(reason: string) {
+    cancelShort();
     connection(false);
     wait(false);
     peerRef.current?.close();
@@ -60,6 +76,7 @@ export function CoopCross() {
     setPhase('lost');
   }
   function reset() {
+    cancelShort();
     peerRef.current?.close();
     peerRef.current = null;
     connection(false);
@@ -72,7 +89,7 @@ export function CoopCross() {
     setNotice('');
     setCopied('');
   }
-  useEffect(() => () => peerRef.current?.close(), []);
+  useEffect(() => () => {cancelShort();peerRef.current?.close();}, []);
 
   function send(msg: RoomMessage) {
     return peerRef.current?.send(msg) ?? false;
@@ -100,6 +117,7 @@ export function CoopCross() {
   function startPeer(asHost: boolean) {
     const peer = makeCoopPeer(asHost, internet, {
       open() {
+        cancelShort(asHost);
         connection(true);
         if (asHost) {
           const params = new URLSearchParams(location.search);
@@ -149,6 +167,55 @@ export function CoopCross() {
     });
     peerRef.current = peer;
     return peer;
+  }
+  async function pairShort() {
+    if (!endpoint || busy) return;
+    const controller = new AbortController();
+    shortAbort.current = controller;
+    const signal = controller.signal;
+    const host = role === 'host';
+    setBusy(true);
+    setNotice('');
+    setPhase('pairing');
+    let own: ReturnType<typeof makeCoopPeer> | null = null;
+    try {
+      if (host) {
+        own = startPeer(true);
+        const offer = await own.invite();
+        if (signal.aborted || peerRef.current !== own) return;
+        const seat = await createShortRoom(endpoint,offer,signal);
+        if (signal.aborted || peerRef.current !== own) {closeShortRoom(endpoint,seat);return;}
+        shortSeat.current = seat;
+        setOutput(seat.code);
+        const answer = await waitForShortReply(endpoint,seat,signal);
+        if (signal.aborted || peerRef.current !== own) return;
+        setNotice('Friend joined. Connecting…');
+        await own.acceptReply(answer);
+      } else {
+        const seat = await joinShortRoom(endpoint,roomCode(input),signal);
+        if (signal.aborted) {closeShortRoom(endpoint,seat);return;}
+        shortSeat.current = seat;
+        own = startPeer(false);
+        const answer = await own.acceptInvite(seat.offer);
+        if (signal.aborted || peerRef.current !== own) return;
+        setNotice('Connecting to your friend…');
+        await answerShortRoom(endpoint,seat,answer,signal);
+        if (!signal.aborted) {
+          guestTimeout.current = setTimeout(() => {
+            if (!connRef.current) stop('Could not connect. Try the same Wi-Fi or start a new room.');
+          }, 30_000);
+        }
+      }
+    } catch (e) {
+      if (signal.aborted) return;
+      const reason = (e as Error).message || 'Could not connect.';
+      if (!own && !host) {
+        cancelShort();
+        setNotice(reason);
+        setBusy(false);
+        setPhase('setup');
+      } else if (!own || peerRef.current === own) stop(reason);
+    }
   }
   async function pair() {
     if (busy) return;
@@ -213,29 +280,41 @@ export function CoopCross() {
         <header className="flex flex-wrap items-center justify-between gap-2">
           <div><p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-secondary)]">Tide Chime</p>
             <h1 className="font-arcade text-2xl font-black sm:text-3xl">Cross Link Co-op</h1></div>
-          <a className={button} href="?mode=cross" onClick={() => peerRef.current?.close()}>Back to solo</a>
+          <a className={button} href="?mode=cross" onClick={() => {cancelShort();peerRef.current?.close();}}>Back to solo</a>
         </header>
         {phase !== 'play' ? (
           <section className="hive-plaque flex flex-col gap-4 rounded-2xl p-4 sm:p-6" aria-label="Co-op room">
             {phase === 'setup' && <>
               <p>Light one hive together. Solve one link, then it’s your friend’s turn. No timer.</p>
               <div className="grid grid-cols-2 gap-2">
-                <button type="button" className={role === 'host' ? primary : button} aria-pressed={role === 'host'} onClick={() => {setRole('host');setNotice('');}}>Host a game</button>
-                <button type="button" className={role === 'guest' ? primary : button} aria-pressed={role === 'guest'} onClick={() => {setRole('guest');setNotice('');}}>Join a friend</button>
+                <button type="button" className={role === 'host' ? primary : button} aria-pressed={role === 'host'} onClick={() => {setRole('host');setInput('');setNotice('');}}>Host a game</button>
+                <button type="button" className={role === 'guest' ? primary : button} aria-pressed={role === 'guest'} onClick={() => {setRole('guest');setInput('');setNotice('');}}>Join a friend</button>
               </div>
               <label className="flex items-center gap-2"><input type="checkbox" checked={internet} onChange={e => setInternet(e.target.checked)} /> Play across different networks</label>
-              <p className="text-xs text-[var(--text-muted)]">{internet ? 'Uses a public Google STUN server to try a direct connection. Some networks block it.' : 'Same Wi-Fi works without a connection server. Use private codes with people you know.'}</p>
-              {role === 'guest' && <label className="font-bold">Invite code<textarea className={field} rows={3} value={input} maxLength={24000} onChange={e => setInput(e.target.value)} /></label>}
-              <button type="button" className={primary} onClick={pair} disabled={busy || (role === 'guest' && !input.trim())}>
-                {role === 'host' ? 'Create invite' : 'Create reply'}
+              <p className="text-xs text-[var(--text-muted)]">{internet ? 'Uses a public Google STUN server to try a direct connection. Some networks block it.' : 'Same Wi-Fi is easiest. Share your code only with your friend.'}</p>
+              {role === 'guest' && (short
+                ? <label className="font-bold">Room code<input className={field + ' font-mono tracking-[.2em] uppercase'} autoCapitalize="characters" spellCheck={false} autoComplete="off" inputMode="text" value={input} maxLength={12} onChange={e => setInput(roomCode(e.target.value))} placeholder="K7M4Q2" /></label>
+                : <label className="font-bold">Invite code<textarea className={field} rows={3} value={input} maxLength={24000} onChange={e => setInput(e.target.value)} /></label>)}
+              <button type="button" className={primary} onClick={short ? pairShort : pair} disabled={busy || (role === 'guest' && (short ? input.length !== 6 : !input.trim()))}>
+                {short ? (role === 'host' ? 'Create room' : 'Join room') : (role === 'host' ? 'Create invite' : 'Create reply')}
               </button>
+              {endpoint && <button className={button} type="button" onClick={() => {setManual(v=>!v);setInput('');setNotice('');}}>
+                {short ? 'Use manual invite instead' : 'Use a short room code'}
+              </button>}
             </>}
             {phase === 'pairing' && <>
-              <h2 className="font-arcade text-xl font-bold">{role === 'host' ? 'Invite a friend' : 'Send your reply'}</h2>
-              {output ? <>
+              <h2 className="font-arcade text-xl font-bold">{short ? (role === 'host' ? 'Your room' : 'Joining your friend') : (role === 'host' ? 'Invite a friend' : 'Send your reply')}</h2>
+              {short ? (output ? <>
+                <p>Send this code to your friend. They choose <strong>Join a friend</strong> and enter it. Keep this tab open. The code expires in five minutes.</p>
+                <label className="font-bold">Room code
+                  <input ref={el => {outputRef.current=el;}} className={field + ' text-center font-mono text-2xl tracking-[.3em]'} value={output} readOnly />
+                </label>
+                <button className={button} type="button" onClick={copy}>Copy room code</button>
+                {copied && <p role="status" className="text-sm">{copied}</p>}
+              </> : <p role="status">{role === 'host' ? 'Preparing your room…' : 'Waiting for the host…'}</p>) : output ? <>
                 <p>{role === 'host' ? 'Send this code privately. Your friend opens Cross Link Co-op, selects Join a friend, and sends back a reply code.' : 'Send this reply code to the host and keep this tab open. The hive opens on both screens once the host connects.'}</p>
                 <label className="font-bold">{role === 'host' ? 'Your invite code' : 'Your reply code'}
-                  <textarea ref={outputRef} className={field} rows={2} value={output} readOnly />
+                  <textarea ref={el => {outputRef.current=el;}} className={field} rows={2} value={output} readOnly />
                 </label>
                 <button className={button} type="button" onClick={copy}>{role === 'host' ? 'Copy invite' : 'Copy reply'}</button>
                 {copied && <p role="status" className="text-sm">{copied}</p>}
