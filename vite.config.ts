@@ -7,6 +7,20 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [
+      {
+        name: 'editable-app-entry',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use((req, _res, next) => {
+            const url = req.url ?? '';
+            if (/^\/(?:index\.html)?(?:\?|$)/.test(url)) {
+              const query = url.indexOf('?');
+              req.url = '/vite-entry.html' + (query === -1 ? '' : url.slice(query));
+            }
+            next();
+          });
+        },
+      },
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like
@@ -31,6 +45,8 @@ export default defineConfig(() => {
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     build: {
+      // The checked-in index.html is the static/offline game, not a Vite input.
+      rolldownOptions: { input: path.resolve(__dirname, 'vite-entry.html') },
       assetsInlineLimit: (filePath) => (filePath.endsWith('.mp3') ? true : undefined),
     },
     optimizeDeps: {

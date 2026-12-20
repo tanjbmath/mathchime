@@ -80,7 +80,11 @@ async function main() {
   ].join('\n');
 
   fs.mkdirSync(publicDir, { recursive: true });
+  // Pages serves this repository directly; do not put a redirect in its index.
+  // Keep the named standalone game at its existing URL for bookmarks and embeds.
   const targets = [
+    path.join(root, 'index.html'),
+    path.join(distDir, 'index.html'),
     path.join(publicDir, 'tide-chime.html'),
     path.join(distDir, 'tide-chime.html'),
     path.join(root, 'tide-chime.html'),
