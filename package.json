@@ -8,6 +8,7 @@
     "build": "vite build && node scripts/build-standalone.mjs",
     "build:standalone": "vite build && node scripts/build-standalone.mjs",
     "preview": "vite preview",
+    "coop:serve": "node scripts/coop-signaling.mjs",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },

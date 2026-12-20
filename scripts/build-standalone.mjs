@@ -45,6 +45,7 @@ async function main() {
     },
     define: {
       'process.env.NODE_ENV': '"production"',
+      'import.meta.env.VITE_TIDE_SIGNAL_URL': JSON.stringify(process.env.VITE_TIDE_SIGNAL_URL || ''),
       'import.meta.env.MODE': '"production"',
       'import.meta.env.PROD': 'true',
       'import.meta.env.DEV': 'false',
