@@ -1,124 +1,123 @@
-// Layered underwater art. Painted into the static backdrop cache only on resize/theme change.
-export function paintReef(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  const sea = ctx.createLinearGradient(0, 0, 0, height);
-  sea.addColorStop(0, '#117da3');
-  sea.addColorStop(.28, '#074c75');
-  sea.addColorStop(.7, '#09294f');
-  sea.addColorStop(1, '#080f32');
-  ctx.fillStyle = sea;
+/**
+ * Self-contained underwater reef backdrop for the Reef theme.
+ * Zero external assets or network requests.
+ */
+export function paintReef(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number
+): void {
+  const maxDim = Math.max(width, height);
+
+  // Deep ocean vertical gradient
+  const bg = ctx.createLinearGradient(0, 0, 0, height);
+  bg.addColorStop(0, '#0a3a58');
+  bg.addColorStop(0.28, '#082d47');
+  bg.addColorStop(0.65, '#051e32');
+  bg.addColorStop(1, '#03121e');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, width, height);
 
-  const light = ctx.createRadialGradient(width * .44, 0, 0, width * .44, 0, width * .66);
-  light.addColorStop(0, '#61ffefb0');
-  light.addColorStop(.48, '#05dce42e');
-  light.addColorStop(1, '#02143533');
-  ctx.fillStyle = light;
+  // Warm sunlit surface glow
+  const sun = ctx.createRadialGradient(
+    width * 0.5,
+    -height * 0.08,
+    maxDim * 0.02,
+    width * 0.5,
+    height * 0.06,
+    maxDim * 0.65
+  );
+  sun.addColorStop(0, 'rgba(130, 245, 236, 0.34)');
+  sun.addColorStop(0.32, 'rgba(56, 189, 212, 0.16)');
+  sun.addColorStop(0.68, 'rgba(18, 92, 132, 0.05)');
+  sun.addColorStop(1, 'rgba(5, 24, 40, 0)');
+  ctx.fillStyle = sun;
   ctx.fillRect(0, 0, width, height);
 
-  // Fan out light through the broken surface.
+  // Soft angled caustic light shafts
   ctx.save();
-  ctx.scale(width, height);
-  const beam = ctx.createLinearGradient(0, 0, 0, .73);
-  beam.addColorStop(0, '#aafff822');
-  beam.addColorStop(1, '#46fffe00');
-  ctx.fillStyle = beam;
-  for (const [x, w] of [[.1, .04], [.26, .1], [.372, .02], [.51, .07], [.62, .014], [.67, .12], [.84, .025]]) {
+  const shafts = [
+    { x: 0.14, spread: 0.065, alpha: 0.08, tilt: 0.12 },
+    { x: 0.31, spread: 0.085, alpha: 0.11, tilt: 0.07 },
+    { x: 0.5, spread: 0.105, alpha: 0.13, tilt: 0.0 },
+    { x: 0.69, spread: 0.08, alpha: 0.1, tilt: -0.07 },
+    { x: 0.87, spread: 0.065, alpha: 0.075, tilt: -0.12 },
+  ];
+  for (const s of shafts) {
+    const topX = width * s.x;
+    const botX = topX + width * s.tilt;
+    const topHalf = width * s.spread * 0.45;
+    const botHalf = width * s.spread * 1.45;
+    const rg = ctx.createLinearGradient(topX, 0, botX, height * 0.86);
+    rg.addColorStop(0, `rgba(148, 255, 240, ${s.alpha})`);
+    rg.addColorStop(0.45, `rgba(74, 214, 224, ${(s.alpha * 0.42).toFixed(3)})`);
+    rg.addColorStop(1, 'rgba(10, 48, 72, 0)');
+    ctx.fillStyle = rg;
     ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + w, 0);
-    ctx.lineTo((x + w) * 1.95 - .44, .75);
-    ctx.lineTo(x * 1.95 - .44, .75);
-    ctx.fill();
-  }
-  for (let i = 0; i < 95; i++) {
-    const x = ((i * 73) % 97) / 97;
-    const y = ((i * 43) % 89) / 89;
-    ctx.fillStyle = `rgba(153,255,249,${.18 * (1 - y)})`;
-    ctx.beginPath();
-    ctx.ellipse(x, y * .094, .015 + .042 * (i % 4) / 3, .003 + .002 * Math.sin(i), .04 * Math.sin(i), 0, Math.PI * 2);
+    ctx.moveTo(topX - topHalf, 0);
+    ctx.lineTo(topX + topHalf, 0);
+    ctx.lineTo(botX + botHalf, height * 0.88);
+    ctx.lineTo(botX - botHalf, height * 0.88);
+    ctx.closePath();
     ctx.fill();
   }
   ctx.restore();
 
-  // Compose the corners independently so narrow screens keep an open centre.
-  const scale = Math.min(width / 830, height / 720);
-  for (const right of [false, true]) {
-    ctx.save();
-    ctx.translate(right ? width : 0, height);
-    ctx.scale(right ? -scale : scale, scale);
-    const paint = (d: string, fill: string | CanvasGradient) => {
-      ctx.fillStyle = fill;
-      ctx.fill(new Path2D(d));
-    };
-    const gradient = (top: string, base: string, y: number) => {
-      const g = ctx.createLinearGradient(0, y, 0, 0);
-      g.addColorStop(0, top);
-      g.addColorStop(1, base);
-      return g;
-    };
-    const kelp = (x: number, y: number, size: number, color: string) => {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(size, size);
-      for (let i = -2; i <= 2; i++) {
-        ctx.save();
-        ctx.rotate(i * .37);
-        ctx.scale(i % 2 ? .84 : 1, 1 - Math.abs(i) * .17);
-        paint('M0 0 C-47 -63 18 -91 -10 -151 C57 -95 -20 -78 0 0', gradient(color, '#061637', -150));
-        ctx.restore();
-      }
-      ctx.restore();
-    };
-    ctx.save();
-    // Small schools recede toward the shafts of light on either side.
-    ctx.translate(0, -height * (right ? .88 : .7) / scale);
-    for (const [x, y, size] of [[34, 7, .6], [58, -14, .9], [89, 14, .66], [128, -9, 1], [138, 24, .48]]) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(size, size);
-      ctx.rotate(-.21);
-      paint('M-9 0 L-20 -8 Q-17 0 -20 8Z M-10 0 Q0 -10 14 0 Q0 10 -10 0', '#032c5366');
-      ctx.restore();
+  // Distant undulating reef hills
+  const drawRidge = (
+    baseY: number,
+    amp: number,
+    freq: number,
+    phase: number,
+    color: string
+  ) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, height);
+    const steps = 28;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = t * width;
+      const y =
+        baseY +
+        Math.sin(t * Math.PI * freq + phase) * amp +
+        Math.cos(t * Math.PI * (freq * 0.55) - phase * 0.7) * (amp * 0.45);
+      ctx.lineTo(x, y);
     }
-    ctx.restore();
-    ctx.save();
-    ctx.translate(0, right ? -45 : 0);
-    kelp(18, -128, 1.55, '#0a5772');
-    kelp(146, -42, .8, '#0c4864');
-    paint('M0 -200 Q38 -206 53 -144 L84 -137 124 -71 Q182 -84 213 -41 L290 -28 370 55 H0Z', '#0b3054');
-    ctx.restore();
+    ctx.lineTo(width, height);
+    ctx.closePath();
+    ctx.fill();
+  };
 
-    // Glowing staghorn coral on the middle ledge.
+  drawRidge(height * 0.84, height * 0.032, 3.2, 0.4, 'rgba(6, 36, 56, 0.58)');
+  drawRidge(height * 0.89, height * 0.026, 4.1, 1.9, 'rgba(4, 25, 42, 0.78)');
+  drawRidge(height * 0.94, height * 0.018, 2.7, 3.1, 'rgba(3, 16, 28, 0.9)');
+
+  // Subtle corner kelp blades
+  const drawKelp = (baseX: number, swayDir: number, bladeHeight: number, color: string) => {
     ctx.save();
-    ctx.translate(right ? 42 : 74, right ? -76 : -40);
-    ctx.scale(right ? 1.15 : .88, right ? 1.15 : .88);
-    ctx.strokeStyle = gradient(right ? '#ff917d' : '#d994ff', '#392172', -160);
-    ctx.lineCap = 'round';
-    for (const [i, branch] of [
-      'M0 5 Q-15 -27 4 -53 T12 -118',
-      'M0 -31 Q53 -44 53 -72 T79 -111',
-      'M5 -56 Q-33 -69 -28 -108 M16 -88 Q40 -100 36 -142',
-      'M-26 -89 Q-52 -92 -48 -124 M-28 -102 Q-12 -110 -14 -139 M12 -116 L5 -148',
-      'M54 -70 Q86 -74 91 -90 M60 -96 Q50 -119 61 -134 M36 -119 L49 -155',
-    ].entries()) {
-      ctx.lineWidth = [19, 13, 11, 9, 7][i];
-      ctx.stroke(new Path2D(branch));
-    }
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(baseX - 9, height);
+    ctx.quadraticCurveTo(
+      baseX + swayDir * 22,
+      height - bladeHeight * 0.45,
+      baseX - swayDir * 10,
+      height - bladeHeight
+    );
+    ctx.quadraticCurveTo(
+      baseX + swayDir * 36,
+      height - bladeHeight * 0.52,
+      baseX + 9,
+      height
+    );
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
-    kelp(right ? 140 : 7, -18, right ? .87 : 1.4, '#13b8bc');
-    paint('M0 -96 Q38 -103 65 -58 Q104 -74 144 -25 L206 -13 238 0 H0Z', gradient('#122f5e', '#050e29', -96));
-    kelp(right ? 0 : 124, 14, .57, '#405ed6');
-    for (let i = 0; i < 16; i++) {
-      const x = 9 + (i * 29) % 154;
-      const y = -80 + x * .4 + 15 * Math.sin(i * 23);
-      const r = 1 + i % 3;
-      const glow = ctx.createRadialGradient(x, y, r, x, y, r * 5);
-      glow.addColorStop(0, '#5afae7');
-      glow.addColorStop(.23, '#1ceede44');
-      glow.addColorStop(1, '#24ffee00');
-      ctx.fillStyle = glow;
-      ctx.fillRect(x - r * 5, y - r * 5, r * 10, r * 10);
-    }
-    ctx.restore();
-  }
+  };
+
+  drawKelp(width * 0.05, 1, height * 0.24, 'rgba(8, 56, 74, 0.42)');
+  drawKelp(width * 0.09, -0.8, height * 0.17, 'rgba(12, 74, 90, 0.34)');
+  drawKelp(width * 0.95, -1, height * 0.22, 'rgba(8, 56, 74, 0.4)');
+  drawKelp(width * 0.91, 0.7, height * 0.15, 'rgba(12, 74, 90, 0.32)');
 }

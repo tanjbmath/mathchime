@@ -988,6 +988,125 @@ export class BeatHiveAudioEngine {
     });
   }
 
+  /**
+   * Crisp kinetic prism hit for Pulse Count mode: scales harmonic sheen & sub-punch
+   * with beat accuracy tier ('perfect' | 'great' | 'good') and ascending streak.
+   */
+  public playSequenceHit(
+    stepInWave: number,
+    streak: number,
+    tier: 'perfect' | 'great' | 'good'
+  ): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const octaveBump = stepInWave >= 5 ? 12 : 0;
+    const noteMidi = scale[stepInWave % scale.length] + octaveBump;
+    const freq = midiToFreq(noteMidi);
+
+    // Primary glassy pluck
+    const osc = this.ctx.createOscillator();
+    osc.type = tier === 'perfect' ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    if (tier === 'perfect') {
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.006, now + 0.08);
+    }
+
+    const gain = this.ctx.createGain();
+    const peak = tier === 'perfect' ? 0.3 : tier === 'great' ? 0.24 : 0.16;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + (tier === 'perfect' ? 0.36 : 0.26));
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    if (this.delayNode && tier !== 'good') gain.connect(this.delayNode);
+    osc.start(now);
+    osc.stop(now + 0.38);
+
+    // Tactile crystalline transient + harmonic chime for Great / Perfect
+    if (tier === 'perfect' || tier === 'great') {
+      const bell = this.ctx.createOscillator();
+      bell.type = 'sine';
+      bell.frequency.setValueAtTime(freq * (tier === 'perfect' ? 2 : 1.5), now);
+      const bGain = this.ctx.createGain();
+      bGain.gain.setValueAtTime(0.0001, now);
+      bGain.gain.linearRampToValueAtTime(tier === 'perfect' ? 0.14 : 0.08, now + 0.003);
+      bGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      bell.connect(bGain);
+      bGain.connect(this.sfxGain);
+      bell.start(now);
+      bell.stop(now + 0.24);
+    }
+
+    if (tier === 'perfect') {
+      // Subtle warm sub-click that locks into the beat groove
+      const sub = this.ctx.createOscillator();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(140, now);
+      sub.frequency.exponentialRampToValueAtTime(52, now + 0.075);
+      const sGain = this.ctx.createGain();
+      sGain.gain.setValueAtTime(0.0001, now);
+      sGain.gain.linearRampToValueAtTime(0.22, now + 0.003);
+      sGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+      sub.connect(sGain);
+      sGain.connect(this.sfxGain);
+      sub.start(now);
+      sub.stop(now + 0.095);
+
+      if (streak >= 4) {
+        const spark = this.ctx.createOscillator();
+        spark.type = 'sine';
+        spark.frequency.setValueAtTime(midiToFreq(scale[(stepInWave + 2) % scale.length] + 12), now + 0.048);
+        const spGain = this.ctx.createGain();
+        spGain.gain.setValueAtTime(0.0001, now + 0.048);
+        spGain.gain.linearRampToValueAtTime(0.11, now + 0.054);
+        spGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+        spark.connect(spGain);
+        spGain.connect(this.sfxGain);
+        if (this.delayNode) spGain.connect(this.delayNode);
+        spark.start(now + 0.048);
+        spark.stop(now + 0.36);
+      }
+    }
+  }
+
+  /**
+   * Euphoric shimmering rising cascade when all 7 numbers in a Pulse Count wave are cleared.
+   */
+  public playSequenceWaveClear(waveNumber: number): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const shift = Math.min(2, (waveNumber - 1) % 3);
+    const notes = [
+      scale[shift % scale.length],
+      scale[(shift + 1) % scale.length],
+      scale[(shift + 2) % scale.length],
+      scale[(shift + 3) % scale.length] + 12,
+      scale[shift % scale.length] + 24,
+    ];
+    notes.forEach((midi, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.046;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx === notes.length - 1 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(midiToFreq(midi), t);
+
+      const dur = idx === notes.length - 1 ? 0.56 : 0.28;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(idx === notes.length - 1 ? 0.18 : 0.16, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      if (this.delayNode) g.connect(this.delayNode);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    });
+  }
+
   public playFanfare(): void {
     if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime + 0.04;

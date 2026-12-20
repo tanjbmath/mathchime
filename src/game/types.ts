@@ -27,9 +27,13 @@ export const THEME_IDS = ['reef', 'ember', 'aurora'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 export const DEFAULT_THEME_ID: ThemeId = 'reef';
 
-export const GAME_MODES = ['rhythm', 'cross'] as const;
+export const GAME_MODES = ['rhythm', 'cross', 'sequence'] as const;
 export type GameMode = (typeof GAME_MODES)[number];
 export const DEFAULT_GAME_MODE: GameMode = 'rhythm';
+
+export const SEQUENCE_RULES = ['count', 'odd', 'even', 'prime'] as const;
+export type SequenceRule = (typeof SEQUENCE_RULES)[number];
+export const DEFAULT_SEQUENCE_RULE: SequenceRule = 'count';
 
 export const CROSS_BOARD_SIZES = [10, 19, 24] as const;
 export type CrossBoardSize = (typeof CROSS_BOARD_SIZES)[number];
@@ -46,6 +50,7 @@ export interface GameSettings {
   mathLevel: MathLevel;
   cellCount: CellCount;
   crossSize: CrossBoardSize;
+  sequenceRule: SequenceRule;
   trackId: TrackSelection;
   bpm: number;
 }
@@ -88,6 +93,9 @@ export interface RoundSummary extends RoundStats {
   boardsCleared?: number;
   endedNoMoves?: boolean;
   bonusLinks?: number;
+  sequencePerfect?: number;
+  sequenceWaves?: number;
+  sequenceMaxNum?: number;
   settings: ResolvedRoundSettings;
 }
 
@@ -220,6 +228,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   mathLevel: 'beginner',
   cellCount: 5,
   crossSize: DEFAULT_CROSS_SIZE,
+  sequenceRule: DEFAULT_SEQUENCE_RULE,
   trackId: RANDOM_TRACK_ID,
   bpm: 70,
 };

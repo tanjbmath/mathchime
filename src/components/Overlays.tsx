@@ -1,6 +1,7 @@
 import React from 'react';
 import { Home, Play, RotateCcw } from 'lucide-react';
 import { operationLabel } from '../game/questions';
+import { SEQUENCE_RULE_META } from '../game/sequence';
 import { getTrack } from '../game/tracks';
 import type { GameMode, RoundSummary, ThemeId } from '../game/types';
 import { RoboBee } from './RoboBee';
@@ -39,7 +40,9 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <p className="text-sm text-[var(--text-muted)]">
             {mode === 'cross'
               ? 'Take a breather — your board is waiting.'
-              : 'You’ll get a short count-in when you resume.'}
+              : mode === 'sequence'
+                ? 'Take a breather — your wave is waiting.'
+                : 'You’ll get a short count-in when you resume.'}
           </p>
         </div>
 
@@ -88,6 +91,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   onReturnTitle,
 }) => {
   const isCross = summary.settings.mode === 'cross';
+  const isSequence = summary.settings.mode === 'sequence';
   const track = getTrack(summary.settings.trackId);
   const topHeadline =
     theme === 'ember'
@@ -104,19 +108,27 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
       : hiveLit
         ? 'Hive Complete!'
         : summary.correct >= 8 && summary.accuracy >= 80
+          ? topHeadline
+          : summary.correct >= 4
+            ? 'Great Linking!'
+            : summary.correct > 0
+              ? 'Nice Practice!'
+              : 'Time’s Up'
+    : isSequence
+      ? summary.correct >= 21 && summary.accuracy >= 85
         ? topHeadline
-        : summary.correct >= 4
-          ? 'Great Linking!'
+        : summary.correct >= 14
+          ? 'In the Groove!'
+          : summary.correct > 0
+            ? 'Nice Rhythm!'
+            : 'Time’s Up'
+      : summary.accuracy >= 90
+        ? topHeadline
+        : summary.accuracy >= 70
+          ? 'Smooth Sailing!'
           : summary.correct > 0
             ? 'Nice Practice!'
-            : 'Time’s Up'
-    : summary.accuracy >= 90
-      ? topHeadline
-      : summary.accuracy >= 70
-        ? 'Smooth Sailing!'
-        : summary.correct > 0
-          ? 'Nice Practice!'
-          : 'Round Complete';
+            : 'Round Complete';
 
   return (
     <div
@@ -156,7 +168,9 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
                       ? ' · All tiles lit'
                       : ''
                 }${bonusText}`
-              : `${operationLabel(summary.settings.operation)} · ${summary.settings.cellCount} tiles · ${track.name} · ${summary.settings.bpm} BPM`}
+              : isSequence
+                ? `Pulse Count · ${SEQUENCE_RULE_META[summary.settings.sequenceRule].label} · ${summary.sequenceWaves ?? 0} waves · ${track.name} · ${summary.settings.bpm} BPM`
+                : `${operationLabel(summary.settings.operation)} · ${summary.settings.cellCount} tiles · ${track.name} · ${summary.settings.bpm} BPM`}
           </p>
         </div>
 
@@ -181,23 +195,29 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
         {/* Three clean core mastery metrics */}
         <div className="w-full grid grid-cols-3 gap-2 border-y border-[var(--border-divider)] py-3.5">
           <div className="flex flex-col items-center">
-            <span className="text-[11px] font-semibold text-[var(--text-muted)]">Accuracy</span>
+            <span className="text-[11px] font-semibold text-[var(--text-muted)]">
+              {isSequence ? 'Highest #' : 'Accuracy'}
+            </span>
             <span
               data-testid="results-accuracy"
               className="font-arcade text-2xl font-black text-[var(--accent-secondary)] tabular-nums mt-0.5"
             >
-              {summary.accuracy}%
+              {isSequence ? (summary.sequenceMaxNum ?? 0) : `${summary.accuracy}%`}
             </span>
           </div>
           <div className="flex flex-col items-center border-x border-[var(--border-divider-soft)]">
             <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-              {isCross ? 'Solved' : 'Correct'}
+              {isCross ? 'Solved' : isSequence ? 'Perfects' : 'Correct'}
             </span>
             <span
               data-testid="results-correct"
               className="font-arcade text-2xl font-black text-[var(--text-primary)] tabular-nums mt-0.5"
             >
-              {isCross ? summary.correct : `${summary.correct}/${summary.totalQuestions}`}
+              {isCross
+                ? summary.correct
+                : isSequence
+                  ? (summary.sequencePerfect ?? 0)
+                  : `${summary.correct}/${summary.totalQuestions}`}
             </span>
           </div>
           <div className="flex flex-col items-center">

@@ -1,99 +1,98 @@
 /**
- * Reuse unit-radius shapes across the entire board. The light stays under the
- * labels, even when the glass catches a strong reflection on a correct hit.
+ * Shared translucent glass sheen and impact flare helpers for honeycomb canvases.
  */
+
+export function showcaseGleam(animTime: number, nx: number, ny: number): number {
+  const wave = (animTime * 0.26 - (nx * 0.65 + ny * 0.35)) % 1;
+  return wave < 0 ? wave + 1 : wave;
+}
+
 export function createTileGlass(ctx: CanvasRenderingContext2D) {
-  const face = new Path2D('M0 -.79 L.684 -.395 V.395 L0 .79 L-.684 .395 V-.395 Z');
-  const reflection = new Path2D(
-    'M-.684 -.395 L0 -.79 L.684 -.395 V-.2 Q.05 -.41 -.684 .07 Z'
-  );
-  const rim = new Path2D('M-.735 -.42 L0 -.845 L.735 -.42');
-  const gloss = new Path2D('M-.56 -.33 L-.32 -.47 M-.21 -.53 L-.19 -.54');
-  const lowerEdge = new Path2D('M-.58 .35 Q0 .8 .58 .35 L0 .72 Z');
-  const star = new Path2D('M0 -1 Q.08 -.09 .88 0 Q.08 .09 0 1 Q-.08 .09 -.88 0 Q-.08 -.09 0 -1 Z');
-
   return (
-    x: number, y: number, radius: number, tint: string,
-    progress: number, strength: number
-  ) => {
+    cx: number,
+    cy: number,
+    radius: number,
+    meniscus: string,
+    gleam: number,
+    intensity: number
+  ): void => {
+    const r = radius * 0.84;
+    if (r <= 2) return;
+
     ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(radius, radius);
-    ctx.fillStyle = tint;
-    ctx.fill(reflection);
-    ctx.fill(lowerEdge);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = 0.022;
-    ctx.strokeStyle = 'rgba(255,255,255,.45)';
-    ctx.stroke(rim);
-    ctx.lineWidth = 0.055;
-    ctx.strokeStyle = 'rgba(255,255,255,.62)';
-    ctx.stroke(gloss);
-
-    if (progress > 0 && progress < 1) {
-      const pulse = Math.sin(Math.PI * progress);
-      ctx.fillStyle = '#fff';
-      ctx.save();
-      ctx.clip(face);
-      ctx.translate(2.4 * progress - 1.2, 0);
-      ctx.rotate(0.45);
-      ctx.globalAlpha *= strength * pulse * 0.2;
-      ctx.fillRect(-0.22, -1, 0.26, 2);
-      ctx.fillRect(0.12, -1, 0.06, 2);
-      ctx.restore();
-
-      // Catch the moving light on the raised edge with a four-point glint.
-      const u = (progress - 0.18) / 0.72;
-      if (u > 0 && u < 1) {
-        const flare = Math.sin(u * Math.PI);
-        const sx = (u - 0.5) * 1.46;
-        ctx.translate(sx, -0.85 + Math.abs(sx) * 0.577);
-        ctx.rotate((u - 0.5) * 1.2);
-        const size = (0.12 + 0.14 * strength) * flare;
-        ctx.scale(size, size);
-        ctx.globalAlpha *= flare * 0.95;
-        ctx.fill(star);
-      }
+    // Clip softly to a pointy-top inner hexagon
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 180) * (60 * i - 90);
+      const vx = cx + r * Math.cos(a);
+      const vy = cy + r * Math.sin(a);
+      if (i === 0) ctx.moveTo(vx, vy);
+      else ctx.lineTo(vx, vy);
     }
+    ctx.closePath();
+    ctx.clip();
+
+    // Subtle upper specular meniscus crescent
+    const topGrad = ctx.createLinearGradient(cx, cy - r, cx, cy + r * 0.1);
+    topGrad.addColorStop(0, meniscus);
+    topGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+    topGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.globalAlpha = Math.max(0.2, Math.min(1, 0.52 * intensity));
+    ctx.fillStyle = topGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - r * 0.44, r * 0.88, r * 0.46, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Optional sweeping diagonal gleam ribbon
+    if (gleam > 0.01 && gleam < 0.99) {
+      const bandX = cx - r * 1.6 + gleam * r * 3.2;
+      const g = ctx.createLinearGradient(bandX - r * 0.45, cy - r, bandX + r * 0.45, cy + r);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, 'rgba(255,255,255,0.22)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalAlpha = Math.min(1, 0.55 * intensity);
+      ctx.fillStyle = g;
+      ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+
     ctx.restore();
   };
 }
 
-// Stagger idle reflections from upper left to lower right, then let the board rest.
-export function showcaseGleam(time: number, x: number, y: number): number {
-  return (time % 4.8 - 0.78 * x - 0.42 * y) / 0.8;
-}
-
-/** Six short comets spiral out from the bevel, leaving the number clear. */
 export function drawHitFlare(
-  ctx: CanvasRenderingContext2D, x: number, y: number,
-  radius: number, progress: number, color: string
-) {
-  const ease = 1 - (1 - progress) ** 3;
-  const distance = (0.69 + 0.49 * ease) * radius;
-  const pulse = Math.sin(Math.PI * progress ** 0.7);
-  const size = radius * 0.17 * pulse;
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  t: number,
+  color: string
+): void {
+  if (t <= 0 || t >= 1) return;
+  const alpha = Math.pow(1 - t, 1.8) * 0.72;
+  const len = radius * (0.48 + t * 0.72);
+  const thick = Math.max(1.2, (1 - t) * radius * 0.14);
+
   ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(1.36 * ease);
-  ctx.lineCap = 'round';
+  ctx.translate(cx, cy);
+  ctx.globalAlpha = alpha;
   ctx.strokeStyle = color;
-  ctx.fillStyle = '#fff';
-  for (let i = 0; i < 6; i++) {
-    ctx.rotate(Math.PI / 3);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = thick;
+
+  for (let i = 0; i < 4; i++) {
+    const a = (Math.PI / 4) + (Math.PI / 2) * i;
+    const inner = radius * (0.14 + t * 0.24);
     ctx.beginPath();
-    ctx.arc(0, 0, distance, -0.64 * pulse, 0);
-    ctx.globalAlpha = pulse * 0.65;
-    ctx.lineWidth = 0.085 * radius;
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
     ctx.stroke();
-    ctx.globalAlpha = pulse;
-    ctx.beginPath();
-    ctx.moveTo(distance - size, 0);
-    ctx.lineTo(distance, -size * 0.52);
-    ctx.lineTo(distance + size, 0);
-    ctx.lineTo(distance, size * 0.52);
-    ctx.fill();
   }
+
+  // Soft white-hot center star
+  ctx.fillStyle = '#ffffff';
+  ctx.globalAlpha = Math.pow(1 - t, 2.2) * 0.55;
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(1, radius * 0.16 * (1 - t)), 0, Math.PI * 2);
+  ctx.fill();
   ctx.restore();
 }

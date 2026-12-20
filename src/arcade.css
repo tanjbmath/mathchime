@@ -1,199 +1,43 @@
-/* The cap travels down to a fixed base when a key is pressed. Keep the
-   arena's touch targets and sheet's drag handle independent. */
-:is(
-  .home-mode-arrow,
-  .home-settings button:where(:not(.home-grip)),
-  .home-settings :where(.reef-select),
-  .game-hud button,
-  .hive-plaque button,
-  button.hive-cta
-) {
-  --depth: 3px;
-  --travel: 0px;
-  --edge: color-mix(in srgb, var(--accent-secondary) 18%, var(--bg-void));
-  --base: var(--bg-btn-shadow);
-  --glow: 0 5px 6px #0003;
-  --rim: var(--bg-btn-inset);
-  --lip: #0002;
-  --cap: color-mix(in srgb, var(--accent-secondary) 14%, var(--bg-btn));
-  --foot: var(--bg-btn);
-  --height-left: calc(var(--depth) - var(--travel));
-  background:
-    linear-gradient(180deg, #fff1, #fff0 48%, #0000000a 50%, transparent),
-    linear-gradient(180deg, var(--cap), var(--foot));
-  color: var(--text-primary);
-  border: 1px solid var(--border-btn);
-  border-radius: 12px;
-  box-shadow:
-    inset 0 2px var(--rim),
-    inset 0 -2px var(--lip),
-    0 var(--height-left) var(--edge),
-    0 calc(var(--height-left) + 1px) 0 1px var(--base),
-    var(--glow);
-  translate: 0 var(--travel);
-  transition: translate 120ms ease-out, box-shadow 120ms ease-out, filter 120ms;
+/* Shared arcade button surfaces aligned with theme tokens in src/index.css */
 
-  &:focus-visible {
-    outline: 3px solid var(--text-primary);
-    outline-offset: calc(var(--depth) + 1px);
-  }
-
-  @media (hover: hover) {
-    &:enabled:hover {
-      --travel: -1px;
-      filter: brightness(1.12);
-    }
-  }
-
-  &:enabled:active {
-    --travel: calc(var(--depth) - 1px);
-    filter: brightness(.96);
-    transition-duration: 45ms;
-  }
-
-  &:disabled {
-    opacity: .45;
-    cursor: default;
-  }
-
-  .reduced-motion & {
-    transition: none;
-    translate: none;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-    translate: none;
-  }
-}
-
-:is(.home-settings, .game-hud) button:is([aria-selected="true"], [aria-pressed="true"]) {
-  --cap: var(--accent-secondary-border);
-  --foot: color-mix(in srgb, var(--accent-secondary) 80%, var(--bg-void));
-  --edge: color-mix(in srgb, var(--accent-secondary) 48%, var(--bg-void));
-  --rim: #fffa;
-  --glow: 0 3px 12px color-mix(in srgb, var(--accent-secondary) 20%, transparent);
+.hive-cta {
   color: var(--text-on-secondary);
-  border-color: var(--accent-secondary-border);
-  text-shadow: 0 1px #fff5;
+  background: linear-gradient(180deg, var(--accent-secondary-hover) 0%, var(--accent-secondary) 68%);
+  border: 2px solid var(--accent-secondary-border);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.55),
+    0 6px 0 var(--bg-btn-shadow),
+    0 14px 28px rgba(0, 0, 0, 0.42);
+  transition: transform 90ms ease, filter 120ms ease, box-shadow 90ms ease;
 }
 
-:is(.home-settings, .game-hud) button:has(.lucide-volume-x) {
-  --cap: var(--bad-text);
-  --foot: var(--bad-feedback);
-  --edge: #9a394f;
-  --glow: 0 3px 9px #ff507433;
-  color: #451222;
-  border-color: var(--bad-text);
+.hive-cta:hover {
+  filter: brightness(1.06);
 }
 
-/* Keep the overlaid shuffle icon above the select's raised face. */
-.home-settings svg:has(+ .reef-select) {
-  z-index: 1;
+.hive-cta:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 3px 0 var(--bg-btn-shadow),
+    0 8px 18px rgba(0, 0, 0, 0.36);
 }
 
-@media (max-width: 359px) {
-  .home-settings .reef-select {
-    font-size: 12px;
-    padding-right: 30px;
-  }
+.hive-btn-secondary {
+  color: var(--text-primary);
+  background-color: var(--bg-btn);
+  border: 1.5px solid var(--border-btn);
+  box-shadow:
+    inset 0 1px 0 var(--bg-btn-inset),
+    0 3px 0 var(--bg-btn-shadow);
+  transition: background-color 120ms ease, border-color 120ms ease, transform 90ms ease;
 }
 
-.home-settings [role="group"] button {
-  --depth: 2px;
-  border-radius: 9px;
+.hive-btn-secondary:hover {
+  background-color: var(--bg-btn-hover);
+  border-color: var(--border-btn-hover);
 }
 
-button.home-mode-arrow,
-.home-settings button.home-close {
-  border-radius: 50%;
-  color: var(--accent-secondary);
+.hive-btn-secondary:active {
+  transform: translateY(2px);
 }
-
-.home-mode-arrow svg { stroke-width: 3; }
-
-.game-hud button svg {
-  width: 18px;
-  height: 18px;
-  stroke-width: 2.4;
-}
-
-.game-hud button[data-theme],
-.home-settings button.home-download {
-  color: var(--accent-secondary);
-}
-
-.game-hud button:has(.lucide-lightbulb):not([aria-pressed="true"]) {
-  color: var(--accent-gold);
-}
-
-/* Reserve room for the timer beside all four keys at 320px. */
-@media (max-width: 400px) {
-  .game-hud {
-    padding-inline: 8px;
-  }
-
-  .game-hud > :first-child > div {
-    gap: 5px;
-  }
-
-  .game-hud > :first-child .font-arcade {
-    font-size: clamp(19px, 5.5vw, 22px);
-  }
-
-  .game-hud button {
-    width: clamp(30px, 9.5vw, 38px);
-    height: 38px;
-  }
-}
-
-/* Sunlit amber keys for launching a round, resuming and replaying. */
-button.hive-cta {
-  --depth: 4px;
-  --edge: #da580c;
-  --base: #67230c;
-  --rim: #ffffd5;
-  --lip: #ed7417;
-  --glow: 0 9px 18px #ff970029;
-  color: #492008;
-  background:
-    linear-gradient(180deg, #fff7 0%, transparent 40%, #fff0 48%, #ff9a0030 50%, transparent),
-    linear-gradient(180deg, #ffe97e, #ffbc32 64%, #ff9329);
-  border: 2px solid #ffe786;
-  text-shadow: 0 2px #fff7;
-  font-weight: 900;
-}
-
-button.home-start {
-  --depth: 6px;
-  --glow: 0 calc(var(--height-left) + 2px) 0 3px #081020c9, 0 14px 30px #ffac2445;
-  position: relative;
-  border-radius: 999px;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-
-.home-start svg {
-  width: .9em;
-  height: .9em;
-  fill: currentColor;
-  stroke-width: 3;
-  filter: drop-shadow(0 2px #fff7);
-}
-
-/* Molded grip marks. */
-.home-start::before,
-.home-start::after {
-  content: "";
-  position: absolute;
-  width: 3px;
-  height: 28%;
-  border-radius: 99px;
-  background: #bd50054a;
-  box-shadow: 0 2px #ffe989, 6px 0 #bd50054a, 6px 2px #ffe989;
-  transform: skewX(-15deg);
-  pointer-events: none;
-}
-
-.home-start::before { left: 9%; }
-.home-start::after { right: calc(9% + 6px); }

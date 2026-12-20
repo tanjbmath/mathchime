@@ -5,10 +5,12 @@ import {
   CROSS_BOARD_SIZES,
   DEFAULT_CROSS_SIZE,
   DEFAULT_GAME_MODE,
+  DEFAULT_SEQUENCE_RULE,
   DEFAULT_SETTINGS,
   DEFAULT_THEME_ID,
   GAME_MODES,
   RANDOM_TRACK_ID,
+  SEQUENCE_RULES,
   type CellCount,
   type CrossBoardSize,
   type GameMode,
@@ -17,6 +19,7 @@ import {
   type Operation,
   type PersonalBestRecord,
   type ResolvedRoundSettings,
+  type SequenceRule,
   type StoredPreferences,
   type TrackId,
 } from './types';
@@ -84,6 +87,11 @@ export function sanitizeSettings(
   )
     ? (obj.crossSize as CrossBoardSize)
     : DEFAULT_CROSS_SIZE;
+  const sequenceRule: SequenceRule = (SEQUENCE_RULES as readonly string[]).includes(
+    obj.sequenceRule as string
+  )
+    ? (obj.sequenceRule as SequenceRule)
+    : DEFAULT_SEQUENCE_RULE;
 
   const allowExplicitTrack = options?.allowExplicitTrack !== false;
   const fallbackBpm = getDefaultTrackForLevel(mathLevel).defaultBpm;
@@ -94,6 +102,7 @@ export function sanitizeSettings(
       mathLevel,
       cellCount,
       crossSize,
+      sequenceRule,
       trackId: RANDOM_TRACK_ID,
       bpm: fallbackBpm,
     };
@@ -108,6 +117,7 @@ export function sanitizeSettings(
       mathLevel,
       cellCount,
       crossSize,
+      sequenceRule,
       trackId: RANDOM_TRACK_ID,
       bpm: fallbackBpm,
     };
@@ -119,6 +129,7 @@ export function sanitizeSettings(
     mathLevel,
     cellCount,
     crossSize,
+    sequenceRule,
     trackId: matched.id,
     bpm: matched.defaultBpm,
   };

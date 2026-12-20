@@ -23,6 +23,11 @@ import {
   CROSS_ROUND_SECONDS,
   getShowcaseCrossData,
 } from '../game/cross';
+import {
+  SEQUENCE_ROUND_SECONDS,
+  SEQUENCE_RULE_META,
+  getShowcaseSequenceWave,
+} from '../game/sequence';
 import { computeTotalPhrases, phraseDurationSec } from '../game/rules';
 import { generateQuestion } from '../game/questions';
 import { getTheme } from '../game/themes';
@@ -36,6 +41,7 @@ import {
   CROSS_BOARD_SIZES,
   GAME_MODES,
   RANDOM_TRACK_ID,
+  SEQUENCE_RULES,
   type CellCount,
   type GameMode,
   type GameSettings,
@@ -48,6 +54,7 @@ import {
 } from '../game/types';
 import { CrossNumberArena, type CrossNumberArenaHandle } from './CrossNumberArena';
 import { HoneycombArena, type HoneycombArenaHandle } from './HoneycombArena';
+import { SequenceArena, type SequenceArenaHandle } from './SequenceArena';
 import { RoboBee } from './RoboBee';
 import { TitleEmblem } from './TitleEmblem';
 
@@ -100,6 +107,10 @@ const MODE_META: Record<GameMode, { label: string; tagline: string }> = {
     label: 'Cross Link',
     tagline: 'Link 3 touching tiles to make an equation',
   },
+  sequence: {
+    label: 'Pulse Count',
+    tagline: 'Tap numbers in order on the beat',
+  },
 };
 
 export const StartScreen: React.FC<StartScreenProps> = ({
@@ -127,6 +138,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 }) => {
   const hiveRef = useRef<HoneycombArenaHandle | null>(null);
   const crossShowcaseRef = useRef<CrossNumberArenaHandle | null>(null);
+  const sequenceShowcaseRef = useRef<SequenceArenaHandle | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const prevThemeRef = useRef<ThemeId>(theme);
   const didMountCarouselRef = useRef(false);
@@ -141,7 +153,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const themeDef = getTheme(theme);
   const ThemeIcon = theme === 'ember' ? Flame : theme === 'aurora' ? MoonStar : Waves;
   const isCross = settings.mode === 'cross';
-  const otherMode = isCross ? 'rhythm' : 'cross';
+  const isSequence = settings.mode === 'sequence';
+  const isRhythm = settings.mode === 'rhythm';
+  const modeIndex = GAME_MODES.indexOf(settings.mode);
+  const prevMode = GAME_MODES[(modeIndex - 1 + GAME_MODES.length) % GAME_MODES.length];
+  const nextMode = GAME_MODES[(modeIndex + 1) % GAME_MODES.length];
   const activeModeMeta = MODE_META[settings.mode];
 
   useEffect(() => {
@@ -149,6 +165,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       prevThemeRef.current = theme;
       hiveRef.current?.triggerThemePulse();
       crossShowcaseRef.current?.triggerThemePulse();
+      sequenceShowcaseRef.current?.triggerThemePulse();
     }
   }, [theme]);
 
@@ -214,10 +231,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     const dx = e.clientX - drag.startX;
     const dy = e.clientY - drag.startY;
     if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      if (dx < 0 && settings.mode === 'rhythm') {
-        onSelectMode('cross');
-      } else if (dx > 0 && settings.mode === 'cross') {
-        onSelectMode('rhythm');
+      if (dx < 0 && modeIndex < GAME_MODES.length - 1) {
+        onSelectMode(GAME_MODES[modeIndex + 1]);
+      } else if (dx > 0 && modeIndex > 0) {
+        onSelectMode(GAME_MODES[modeIndex - 1]);
       }
     }
   };
@@ -225,6 +242,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const showcaseCross = useMemo(
     () => getShowcaseCrossData(settings.operation),
     [settings.operation]
+  );
+  const showcaseSequence = useMemo(
+    () => getShowcaseSequenceWave(settings.sequenceRule),
+    [settings.sequenceRule]
   );
   const showcaseCrossLines = useMemo(
     () => [
@@ -253,9 +274,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     : maxPhrases;
   const roundSec = isCross
     ? CROSS_ROUND_SECONDS
-    : selectedTrack
-      ? Math.round(totalPhrases * phraseDurationSec(selectedTrack.defaultBpm))
-      : 60;
+    : isSequence
+      ? SEQUENCE_ROUND_SECONDS
+      : selectedTrack
+        ? Math.round(totalPhrases * phraseDurationSec(selectedTrack.defaultBpm))
+        : 60;
   const questionsLabel = selectedTrack
     ? `${totalPhrases} questions`
     : minPhrases === maxPhrases
@@ -350,7 +373,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
   const controls = (
     <section aria-label="Game setup" className="home-controls">
-      <div role="group" aria-label="Game mode" className="grid grid-cols-2">
+      <div role="group" aria-label="Game mode" className="grid grid-cols-3">
         {GAME_MODES.map((mode) => (
           <button
             key={mode}
@@ -358,42 +381,71 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             data-testid={`mode-tab-${mode}`}
             aria-pressed={mode === settings.mode}
             onClick={() => onSelectMode(mode)}
-            className="h-11 font-arcade font-bold"
+            className="h-11 font-arcade font-bold text-xs sm:text-[13px]"
           >
             {MODE_META[mode].label}
           </button>
         ))}
       </div>
-      {/* Row 1: Operation */}
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-semibold">Operation</span>
-        <div
-          role="group"
-          aria-label="Operation"
-          className="grid grid-cols-5"
-        >
-          {OPERATIONS.map((op) => {
-            const active = settings.operation === op.id;
-            return (
-              <button
-                key={op.id}
-                type="button"
-                aria-label={op.name}
-                aria-pressed={active}
-                onClick={() => onUpdateSettings({ operation: op.id })}
-                className={op.id === 'mixed' ? 'text-sm' : 'text-xl'}
-              >
-                {op.short}
-              </button>
-            );
-          })}
-        </div>
-      </div>
 
-      {/* Row 2: Level & Tiles/Board side-by-side */}
-      <div className="grid grid-cols-2 gap-2.5">
+      {/* Row 1: Operation (Beat Tap & Cross Link) OR Sequence Rule (Pulse Count) */}
+      {isSequence ? (
         <div className="flex flex-col gap-1.5">
-          <span className="text-xs font-semibold">Level</span>
+          <span className="text-xs font-semibold">Number rule</span>
+          <div
+            role="group"
+            aria-label="Number rule"
+            className="grid grid-cols-4"
+          >
+            {SEQUENCE_RULES.map((rule) => {
+              const active = settings.sequenceRule === rule;
+              return (
+                <button
+                  key={rule}
+                  type="button"
+                  data-testid={`rule-btn-${rule}`}
+                  aria-label={`${SEQUENCE_RULE_META[rule].label} numbers`}
+                  aria-pressed={active}
+                  onClick={() => onUpdateSettings({ sequenceRule: rule })}
+                  className="text-xs sm:text-sm font-arcade"
+                >
+                  {SEQUENCE_RULE_META[rule].short}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-semibold">Operation</span>
+          <div
+            role="group"
+            aria-label="Operation"
+            className="grid grid-cols-5"
+          >
+            {OPERATIONS.map((op) => {
+              const active = settings.operation === op.id;
+              return (
+                <button
+                  key={op.id}
+                  type="button"
+                  aria-label={op.name}
+                  aria-pressed={active}
+                  onClick={() => onUpdateSettings({ operation: op.id })}
+                  className={op.id === 'mixed' ? 'text-sm' : 'text-xl'}
+                >
+                  {op.short}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Row 2: Level & Tiles/Board */}
+      <div className={isSequence ? 'grid grid-cols-1 gap-2.5' : 'grid grid-cols-2 gap-2.5'}>
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-semibold">{isSequence ? 'Beat speed' : 'Level'}</span>
           <div
             role="group"
             aria-label="Level"
@@ -442,7 +494,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               })}
             </div>
           </div>
-        ) : (
+        ) : isRhythm ? (
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-semibold">Tiles</span>
             <div
@@ -467,7 +519,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               })}
             </div>
           </div>
-        )}
+        ) : null}
       </div>
 
       {/* Row 3: Level-matched Track dropdown (defaults to Random) + Preview toggle */}
@@ -596,15 +648,19 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           <span data-testid="personal-best" className="tabular-nums truncate">
             {isCross
               ? `Best ${personalBest.score} · ${personalBest.correct} solved · Chain ${personalBest.bestStreak}`
-              : `Best ${personalBest.score} · ${personalBest.accuracy}% · Streak ${personalBest.bestStreak}`}
+              : isSequence
+                ? `Best ${personalBest.score} · ${personalBest.correct} hit · Streak ${personalBest.bestStreak}`
+                : `Best ${personalBest.score} · ${personalBest.accuracy}% · Streak ${personalBest.bestStreak}`}
           </span>
         ) : (
           <span data-testid="round-hint" className="truncate">
             {isCross
               ? `e.g. ${showcaseCross.exampleText} · Solve all ${crossTargetCount}`
-              : settings.mathLevel === 'beginner' && settings.operation === 'add'
-                ? `Sums to 20 · ${questionsLabel}`
-                : questionsLabel}
+              : isSequence
+                ? `${SEQUENCE_RULE_META[settings.sequenceRule].sample} · Keys 1–7 or tap`
+                : settings.mathLevel === 'beginner' && settings.operation === 'add'
+                  ? `Sums to 20 · ${questionsLabel}`
+                  : questionsLabel}
           </span>
         )}
 
@@ -649,8 +705,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           >
             {/* Slide 1: Beat Tap (rhythm mode) */}
             <div
-              aria-hidden={isCross}
-              inert={isCross}
+              aria-hidden={!isRhythm}
+              inert={!isRhythm}
               data-testid="mode-slide-rhythm"
               className="w-full shrink-0 snap-center snap-always flex items-center justify-center"
             >
@@ -667,7 +723,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 revealCorrectIndex={null}
                 theme={theme}
                 interactiveMode="showcase"
-                paused={isCross}
+                paused={!isRhythm}
                 reducedMotion={reducedMotion}
                 getBeatPulse={getBeatPulse}
                 getBeatFloat={getBeatFloat}
@@ -701,6 +757,30 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 className="w-full h-full"
               />
             </div>
+
+            {/* Slide 3: Pulse Count (beat-following number order prism hive) */}
+            <div
+              aria-hidden={!isSequence}
+              inert={!isSequence}
+              data-testid="mode-slide-sequence"
+              className="w-full shrink-0 snap-center snap-always flex items-center justify-center"
+            >
+              <SequenceArena
+                ref={sequenceShowcaseRef}
+                waveNumber={1}
+                rule={settings.sequenceRule}
+                tiles={showcaseSequence.tiles}
+                litOrder={emptySolved}
+                streak={3}
+                theme={theme}
+                interactiveMode="showcase"
+                paused={!isSequence}
+                reducedMotion={reducedMotion}
+                getBeatPulse={getBeatPulse}
+                getBeatFloat={getBeatFloat}
+                className="w-full h-full"
+              />
+            </div>
           </div>
 
           <Music className="home-note" aria-hidden="true" />
@@ -718,8 +798,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           <button
             type="button"
             data-testid="mode-prev-btn"
-            onClick={() => onSelectMode(otherMode)}
-            aria-label={`Previous game mode: ${MODE_META[otherMode].label}`}
+            onClick={() => onSelectMode(prevMode)}
+            aria-label={`Previous game mode: ${MODE_META[prevMode].label}`}
             className="home-mode-arrow"
           >
             <ChevronLeft size={26} strokeWidth={3} aria-hidden="true" />
@@ -727,12 +807,26 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           <div aria-live="polite">
             <h1 className="font-arcade">{activeModeMeta.label}</h1>
             <p data-testid="mode-tagline">{activeModeMeta.tagline}</p>
+            <div className="home-dots" role="tablist" aria-label="Game modes">
+              {GAME_MODES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={m === settings.mode}
+                  aria-current={m === settings.mode ? 'true' : undefined}
+                  aria-label={MODE_META[m].label}
+                  onClick={() => onSelectMode(m)}
+                  className="home-dot"
+                />
+              ))}
+            </div>
           </div>
           <button
             type="button"
             data-testid="mode-next-btn"
-            onClick={() => onSelectMode(otherMode)}
-            aria-label={`Next game mode: ${MODE_META[otherMode].label}`}
+            onClick={() => onSelectMode(nextMode)}
+            aria-label={`Next game mode: ${MODE_META[nextMode].label}`}
             className="home-mode-arrow"
           >
             <ChevronRight size={26} strokeWidth={3} aria-hidden="true" />

@@ -4,6 +4,8 @@ import { CrossNumberArena, type CrossNumberArenaHandle } from './components/Cros
 import { HoneycombArena, type HoneycombArenaHandle } from './components/HoneycombArena';
 import { PauseModal, ResultsModal } from './components/Overlays';
 import { PlayHud } from './components/PlayHud';
+import { SequenceArena, type SequenceArenaHandle } from './components/SequenceArena';
+import { SequenceHud } from './components/SequenceHud';
 import { SpaceBackdrop } from './components/SpaceBackdrop';
 import { StartScreen } from './components/StartScreen';
 import { BeatHiveAudioEngine, type ScheduledRoundTiming } from './game/audio';
@@ -23,6 +25,14 @@ import {
   type CrossBoard,
   type CrossSolvedLine,
 } from './game/cross';
+import {
+  SEQUENCE_ROUND_SECONDS,
+  SEQUENCE_WAVE_SIZE,
+  buildSequenceWave,
+  computeSequenceHitPoints,
+  evaluateSequenceBeatTiming,
+  type SequenceWave,
+} from './game/sequence';
 import { canonicalQuestionKey, generateQuestion, operationSymbol } from './game/questions';
 import {
   BEATS_PER_PHRASE,
@@ -180,6 +190,15 @@ export default function App() {
   const [crossSelection, setCrossSelection] = useState<number[]>([]);
   const [crossHintPath, setCrossHintPath] = useState<readonly [number, number, number] | null>(null);
   const [crossTransitioning, setCrossTransitioning] = useState<boolean>(false);
+
+  // Pulse Count (sequence) mode UI state
+  const [seqWave, setSeqWave] = useState<SequenceWave | null>(null);
+  const [seqStepInWave, setSeqStepInWave] = useState<number>(0);
+  const [seqLitOrder, setSeqLitOrder] = useState<number[]>([]);
+  const [seqLastHit, setSeqLastHit] = useState<number | null>(null);
+  const [seqHintTile, setSeqHintTile] = useState<number | null>(null);
+  const [seqTransitioning, setSeqTransitioning] = useState<boolean>(false);
+
   const [activeTrackInfo, setActiveTrackInfo] = useState<{
     id: TrackId;
     name: string;
@@ -205,6 +224,7 @@ export default function App() {
   }
   const playHiveRef = useRef<HoneycombArenaHandle | null>(null);
   const crossHiveRef = useRef<CrossNumberArenaHandle | null>(null);
+  const seqHiveRef = useRef<SequenceArenaHandle | null>(null);
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
   const settingsRef = useRef<GameSettings>(settings);
@@ -255,6 +275,32 @@ export default function App() {
     lastBoardSig: undefined,
   });
 
+  const seqRef = useRef<{
+    remainingSec: number;
+    endAudioSec: number;
+    wave: SequenceWave | null;
+    stepInWave: number;
+    litOrder: number[];
+    perfectCount: number;
+    wavesCleared: number;
+    maxNumberHit: number;
+    lastHitValue: number | null;
+    dealTimerId: number | null;
+    transitioning: boolean;
+  }>({
+    remainingSec: SEQUENCE_ROUND_SECONDS,
+    endAudioSec: 0,
+    wave: null,
+    stepInWave: 0,
+    litOrder: [],
+    perfectCount: 0,
+    wavesCleared: 0,
+    maxNumberHit: 0,
+    lastHitValue: null,
+    dealTimerId: null,
+    transitioning: false,
+  });
+
   const initialResolvedTrack = isRandomTrack(initialSettings.trackId)
     ? getDefaultTrackForLevel(initialSettings.mathLevel)
     : getTrack(initialSettings.trackId);
@@ -299,6 +345,7 @@ export default function App() {
       mathLevel: initialSettings.mathLevel,
       cellCount: initialSettings.cellCount,
       crossSize: initialSettings.crossSize,
+      sequenceRule: initialSettings.sequenceRule,
       trackId: initialResolvedTrack.id,
       bpm: initialResolvedTrack.defaultBpm,
     },
@@ -349,6 +396,7 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     if (didMountThemeRef.current) {
       crossHiveRef.current?.triggerThemePulse();
+      seqHiveRef.current?.triggerThemePulse();
     } else {
       didMountThemeRef.current = true;
     }
@@ -368,13 +416,22 @@ export default function App() {
     }
   }, []);
 
+  const clearSeqDealTimer = useCallback(() => {
+    const sr = seqRef.current;
+    if (sr.dealTimerId !== null) {
+      window.clearTimeout(sr.dealTimerId);
+      sr.dealTimerId = null;
+    }
+  }, []);
+
   // Cleanup audio and pending timers on unmount
   useEffect(() => {
     return () => {
       clearCrossDealTimer();
+      clearSeqDealTimer();
       audioRef.current?.stop();
     };
-  }, [clearCrossDealTimer]);
+  }, [clearCrossDealTimer, clearSeqDealTimer]);
 
   const updateSettings = useCallback((patch: Partial<GameSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -506,40 +563,50 @@ export default function App() {
       const rd = roundRef.current;
       const audio = audioRef.current!;
       clearCrossDealTimer();
+      clearSeqDealTimer();
       crossRef.current.pendingGameEnd = false;
+      seqRef.current.transitioning = false;
       setCrossTransitioning(false);
+      setSeqTransitioning(false);
       setCrossSelection([]);
       setCrossHintPath(null);
+      setSeqHintTile(null);
       crossHiveRef.current?.clearSelection();
       audio.stop();
       audio.playFanfare();
 
       const isCross = rd.roundSettings.mode === 'cross';
+      const isSequence = rd.roundSettings.mode === 'sequence';
       const prevBest = getPersonalBest(rd.roundSettings);
-      const totalCount = isCross ? rd.stats.correct + rd.stats.wrong : rd.totalPhrases;
+      const totalCount =
+        isCross || isSequence ? rd.stats.correct + rd.stats.wrong : rd.totalPhrases;
       const computed = summarizeRound(rd.stats, totalCount, rd.roundSettings, prevBest);
       if (isCross) {
         computed.boardsCleared = crossRef.current.boardsCleared;
         computed.endedNoMoves = reason === 'no-moves';
         computed.bonusLinks = crossRef.current.bonusActive ? crossRef.current.bonusLinks : undefined;
+      } else if (isSequence) {
+        computed.sequencePerfect = seqRef.current.perfectCount;
+        computed.sequenceWaves = seqRef.current.wavesCleared;
+        computed.sequenceMaxNum = seqRef.current.maxNumberHit;
       }
-    const { isNewConfigBest } = recordRoundBest(rd.roundSettings, {
-      score: computed.score,
-      accuracy: computed.accuracy,
-      bestStreak: computed.bestStreak,
-      correct: computed.correct,
-      updatedAt: Date.now(),
-    });
-    computed.isNewBest = isNewConfigBest;
+      const { isNewConfigBest } = recordRoundBest(rd.roundSettings, {
+        score: computed.score,
+        accuracy: computed.accuracy,
+        bestStreak: computed.bestStreak,
+        correct: computed.correct,
+        updatedAt: Date.now(),
+      });
+      computed.isNewBest = isNewConfigBest;
 
-    setPersonalBest(getPersonalBest(rd.roundSettings));
-    setSummary(computed);
-    setPhase('idle');
-    setCurrentBeat(0);
-    setGameState('gameover');
+      setPersonalBest(getPersonalBest(rd.roundSettings));
+      setSummary(computed);
+      setPhase('idle');
+      setCurrentBeat(0);
+      setGameState('gameover');
       document.body.dataset.state = 'gameover';
     },
-    [clearCrossDealTimer]
+    [clearCrossDealTimer, clearSeqDealTimer]
   );
 
   const launchRound = useCallback(
@@ -564,6 +631,7 @@ export default function App() {
           mathLevel: cur.mathLevel,
           cellCount: cur.cellCount,
           crossSize: cur.crossSize,
+          sequenceRule: cur.sequenceRule,
           trackId: track.id,
           bpm: track.defaultBpm,
         };
@@ -576,7 +644,68 @@ export default function App() {
       }
 
       clearCrossDealTimer();
+      clearSeqDealTimer();
       setPreviewTrackId(null);
+
+      if (activeSettings.mode === 'sequence') {
+        const sr = seqRef.current;
+        setActiveMode('sequence');
+        if (!isResume) {
+          rd.stats = createInitialStats();
+          rd.roundSettings = activeSettings;
+          rd.bpm = activeSettings.bpm;
+          sr.remainingSec = readOptionalSecondsOverride() ?? SEQUENCE_ROUND_SECONDS;
+          const firstWave = buildSequenceWave(activeSettings.sequenceRule, 1);
+          sr.wave = firstWave;
+          sr.stepInWave = 0;
+          sr.litOrder = [];
+          sr.perfectCount = 0;
+          sr.wavesCleared = 0;
+          sr.maxNumberHit = 0;
+          sr.lastHitValue = null;
+          sr.transitioning = false;
+          setStats(rd.stats);
+          setSeqWave(firstWave);
+          setSeqStepInWave(0);
+          setSeqLitOrder([]);
+          setSeqLastHit(null);
+          setSeqHintTile(null);
+          setSeqTransitioning(false);
+          setSummary(null);
+          seqHiveRef.current?.resetChain();
+          window.requestAnimationFrame(() => {
+            seqHiveRef.current?.triggerWaveDeal(1);
+          });
+        } else if (!sr.wave) {
+          const w = buildSequenceWave(activeSettings.sequenceRule, 1);
+          sr.wave = w;
+          setSeqWave(w);
+        } else {
+          sr.transitioning = false;
+          setSeqTransitioning(false);
+        }
+
+        const timing = audio.startRound({
+          trackId: activeSettings.trackId,
+          bpm: activeSettings.bpm,
+          totalPhrases: 99999,
+          unlockAudio: options?.unlockAudio !== false,
+          skipCountIn: true,
+        });
+        rd.timing = timing;
+        rd.inCountIn = false;
+        sr.endAudioSec = audio.getNowSec() + sr.remainingSec;
+        rd.lastCeilSec = Math.ceil(sr.remainingSec);
+
+        setPhase('phrase');
+        setFeedback(null);
+        setSecondsLeft(rd.lastCeilSec);
+        setBeeMood(rd.stats.streak >= 6 ? 'super' : rd.stats.streak >= 3 ? 'streak' : 'idle');
+
+        document.body.dataset.state = 'playing';
+        setGameState('playing');
+        return;
+      }
 
       if (activeSettings.mode === 'cross') {
         const cr = crossRef.current;
@@ -685,13 +814,23 @@ export default function App() {
       document.body.dataset.state = 'playing';
       setGameState('playing');
     },
-    [clearCrossDealTimer, dealFreshCrossBoard, finishRound]
+    [clearCrossDealTimer, clearSeqDealTimer, dealFreshCrossBoard, finishRound]
   );
 
   const pauseGame = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     const rd = roundRef.current;
-    if (rd.roundSettings.mode === 'cross') {
+    if (rd.roundSettings.mode === 'sequence') {
+      const sr = seqRef.current;
+      sr.remainingSec = Math.max(0, sr.endAudioSec - audioRef.current!.getNowSec());
+      if (sr.remainingSec <= 0) {
+        finishRound('time');
+        return;
+      }
+      clearSeqDealTimer();
+      sr.transitioning = false;
+      setSeqTransitioning(false);
+    } else if (rd.roundSettings.mode === 'cross') {
       const cr = crossRef.current;
       if (cr.pendingGameEnd) {
         finishRound('no-moves');
@@ -717,7 +856,7 @@ export default function App() {
     audioRef.current?.suspend();
     document.body.dataset.state = 'paused';
     setGameState('paused');
-  }, [clearCrossDealTimer, finishRound]);
+  }, [clearCrossDealTimer, clearSeqDealTimer, finishRound]);
 
   const resumeGame = useCallback(() => {
     if (gameStateRef.current !== 'paused') return;
@@ -726,11 +865,16 @@ export default function App() {
 
   const returnToTitle = useCallback(() => {
     clearCrossDealTimer();
+    clearSeqDealTimer();
     crossRef.current.pendingGameEnd = false;
+    seqRef.current.transitioning = false;
     setCrossTransitioning(false);
+    setSeqTransitioning(false);
     setCrossSelection([]);
     setCrossHintPath(null);
+    setSeqHintTile(null);
     crossHiveRef.current?.clearSelection();
+    seqHiveRef.current?.resetChain();
     audioRef.current?.stop();
     setPreviewTrackId(null);
     setPhase('idle');
@@ -740,7 +884,7 @@ export default function App() {
     playHiveRef.current?.resetChain();
     document.body.dataset.state = 'title';
     setGameState('title');
-  }, [clearCrossDealTimer]);
+  }, [clearCrossDealTimer, clearSeqDealTimer]);
 
   // Optional ?autostart=1 support for direct verification (no audio unlock before gesture)
   useEffect(() => {
@@ -775,6 +919,23 @@ export default function App() {
     const tick = () => {
       if (gameStateRef.current !== 'playing') return;
       const rd = roundRef.current;
+
+      if (rd.roundSettings.mode === 'sequence') {
+        const sr = seqRef.current;
+        const now = audio.getNowSec();
+        const rem = Math.max(0, sr.endAudioSec - now);
+        const ceilSec = Math.ceil(rem);
+        if (ceilSec !== rd.lastCeilSec) {
+          rd.lastCeilSec = ceilSec;
+          setSecondsLeft(ceilSec);
+        }
+        if (rem <= 0) {
+          finishRound('time');
+          return;
+        }
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
 
       if (rd.roundSettings.mode === 'cross') {
         const cr = crossRef.current;
@@ -1213,6 +1374,153 @@ export default function App() {
     [clearCrossDealTimer, finishRound]
   );
 
+  // Pulse Count (sequence) mode tile tap handler locked to the Web Audio beat phase
+  const handleSequenceTileTap = useCallback(
+    (tileIndex: number) => {
+      if (gameStateRef.current !== 'playing') return;
+      const rd = roundRef.current;
+      if (rd.roundSettings.mode !== 'sequence') return;
+      const sr = seqRef.current;
+      const wave = sr.wave;
+      if (!wave || sr.transitioning) return;
+      if (tileIndex < 0 || tileIndex >= wave.tiles.length) return;
+      if (sr.litOrder.includes(tileIndex)) return;
+
+      const audio = audioRef.current!;
+      audio.unlock();
+      const now = audio.getNowSec();
+      if (now >= sr.endAudioSec) return;
+
+      const tappedValue = wave.tiles[tileIndex];
+      const expectedValue = wave.orderedValues[sr.stepInWave];
+      const expectedTileIndex = wave.tiles.indexOf(expectedValue);
+
+      if (tappedValue !== expectedValue) {
+        audio.playWrongNote();
+        seqHiveRef.current?.triggerWrong(tileIndex, expectedTileIndex);
+        setSeqHintTile(expectedTileIndex);
+        const nextStats: RoundStats = {
+          ...rd.stats,
+          streak: 0,
+          wrong: rd.stats.wrong + 1,
+          totalAnswered: rd.stats.totalAnswered + 1,
+        };
+        rd.stats = nextStats;
+        setStats(nextStats);
+        rd.feedbackSeq++;
+        setFeedback({
+          id: rd.feedbackSeq,
+          kind: 'wrong',
+          text: `Find ${expectedValue} next`,
+          createdAt: now,
+        });
+        setBeeMood('oops');
+        return;
+      }
+
+      // Compute beat phase relative to the active round clock
+      const timing = rd.timing;
+      const beatPhase = timing
+        ? (((now - timing.phraseStartSec) / timing.beatDur) % 1 + 1) % 1
+        : 0;
+      const evalTiming = evaluateSequenceBeatTiming(beatPhase);
+      const isWaveClear = sr.stepInWave + 1 >= SEQUENCE_WAVE_SIZE;
+      const prevStreak = rd.stats.streak;
+      const pts = computeSequenceHitPoints({
+        tier: evalTiming.tier,
+        streakBefore: prevStreak,
+        isWaveClear,
+      });
+
+      const nextStreak = evalTiming.advancesStreak ? prevStreak + 1 : prevStreak;
+      const prevTileIdx = sr.litOrder.length > 0 ? sr.litOrder[sr.litOrder.length - 1] : null;
+      const nextLit = [...sr.litOrder, tileIndex];
+
+      sr.litOrder = nextLit;
+      sr.stepInWave++;
+      sr.lastHitValue = tappedValue;
+      sr.maxNumberHit = Math.max(sr.maxNumberHit, tappedValue);
+      if (evalTiming.tier === 'perfect') sr.perfectCount++;
+      if (isWaveClear) sr.wavesCleared++;
+
+      const nextStats: RoundStats = {
+        ...rd.stats,
+        score: rd.stats.score + pts.total,
+        streak: nextStreak,
+        bestStreak: Math.max(rd.stats.bestStreak, nextStreak),
+        correct: rd.stats.correct + 1,
+        totalAnswered: rd.stats.totalAnswered + 1,
+      };
+      rd.stats = nextStats;
+      setStats(nextStats);
+      setSeqLitOrder(nextLit);
+      setSeqStepInWave(sr.stepInWave);
+      setSeqLastHit(tappedValue);
+      setSeqHintTile(null);
+
+      audio.playSequenceHit(sr.stepInWave - 1, nextStreak, evalTiming.tier);
+      if (isWaveClear) {
+        audio.playSequenceWaveClear(wave.waveNumber);
+      }
+      seqHiveRef.current?.triggerHit({
+        tileIndex,
+        prevTileIndex: prevTileIdx,
+        value: tappedValue,
+        stepInWave: sr.stepInWave - 1,
+        tier: evalTiming.tier,
+        points: pts.total,
+        streak: nextStreak,
+        isWaveClear,
+        waveNumber: wave.waveNumber,
+        waveBonus: pts.waveBonus,
+      });
+
+      rd.feedbackSeq++;
+      setFeedback({
+        id: rd.feedbackSeq,
+        kind: 'correct',
+        text: isWaveClear
+          ? `Wave ${wave.waveNumber} clear! +${pts.total}`
+          : `${evalTiming.label} · ${tappedValue} · +${pts.total}`,
+        points: pts.total,
+        streak: nextStreak,
+        createdAt: now,
+      });
+      setBeeMood(
+        isWaveClear
+          ? 'celebrate'
+          : nextStreak >= 6
+            ? 'super'
+            : nextStreak >= 3
+              ? 'streak'
+              : 'happy'
+      );
+
+      if (isWaveClear) {
+        sr.transitioning = true;
+        setSeqTransitioning(true);
+        clearSeqDealTimer();
+        const nextWaveNumber = wave.waveNumber + 1;
+        sr.dealTimerId = window.setTimeout(() => {
+          sr.dealTimerId = null;
+          if (gameStateRef.current !== 'playing') return;
+          const nextWave = buildSequenceWave(rd.roundSettings.sequenceRule, nextWaveNumber);
+          sr.wave = nextWave;
+          sr.stepInWave = 0;
+          sr.litOrder = [];
+          sr.transitioning = false;
+          setSeqWave(nextWave);
+          setSeqStepInWave(0);
+          setSeqLitOrder([]);
+          setSeqHintTile(null);
+          setSeqTransitioning(false);
+          seqHiveRef.current?.triggerWaveDeal(nextWaveNumber);
+        }, reducedMotionRef.current ? 180 : 420);
+      }
+    },
+    [clearSeqDealTimer]
+  );
+
   // Global keyboard bindings: 1–7 answer, arrows mode switch, H hint, Enter/Space start/replay, P/Esc pause, M mute, T theme
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1239,7 +1547,12 @@ export default function App() {
         const tag = (document.activeElement?.tagName ?? '').toLowerCase();
         if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') {
           e.preventDefault();
-          handleSelectMode(key === 'ArrowLeft' ? 'rhythm' : 'cross');
+          const idx = GAME_MODES.indexOf(settingsRef.current.mode);
+          const nextIdx =
+            key === 'ArrowRight'
+              ? (idx + 1) % GAME_MODES.length
+              : (idx - 1 + GAME_MODES.length) % GAME_MODES.length;
+          handleSelectMode(GAME_MODES[nextIdx]);
           return;
         }
       }
@@ -1269,6 +1582,16 @@ export default function App() {
           setCrossSelection([]);
           return;
         }
+      } else if (
+        state === 'playing' &&
+        roundRef.current.roundSettings.mode === 'sequence' &&
+        !e.repeat &&
+        key >= '1' &&
+        key <= '7'
+      ) {
+        e.preventDefault();
+        handleSequenceTileTap(Number(key) - 1);
+        return;
       } else if (state === 'playing' && !e.repeat && key >= '1' && key <= '7') {
         const idx = Number(key) - 1;
         if (idx < roundRef.current.roundSettings.cellCount) {
@@ -1298,6 +1621,7 @@ export default function App() {
     handleCrossRequestHint,
     handlePlayCellTap,
     handleSelectMode,
+    handleSequenceTileTap,
     launchRound,
     pauseGame,
     resumeGame,
@@ -1446,6 +1770,60 @@ export default function App() {
           onDownloadOffline={handleDownloadOffline}
           downloadStatus={downloadStatus}
         />
+      ) : activeMode === 'sequence' && seqWave ? (
+        <main className="relative z-10 w-full h-[100dvh] flex flex-col justify-between overflow-hidden safe-pb">
+          <SequenceHud
+            rule={seqWave.rule}
+            waveNumber={seqWave.waveNumber}
+            stepInWave={seqStepInWave}
+            lastHitValue={seqLastHit}
+            nextValue={
+              seqWave.orderedValues[Math.min(seqStepInWave, seqWave.orderedValues.length - 1)]
+            }
+            bpm={activeTrackInfo.bpm}
+            stats={stats}
+            secondsLeft={secondsLeft}
+            beeMood={beeMood}
+            feedback={feedback}
+            theme={theme}
+            onCycleTheme={cycleTheme}
+            muted={muted}
+            reducedMotion={reducedMotion}
+            onToggleMute={toggleMute}
+            onToggleReducedMotion={toggleReducedMotion}
+            onPause={pauseGame}
+          />
+
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center px-2 sm:px-6 pb-1">
+            <div className="w-full max-w-[540px] h-full max-h-[580px] min-h-[280px] flex items-center justify-center">
+              <SequenceArena
+                ref={seqHiveRef}
+                waveNumber={seqWave.waveNumber}
+                rule={seqWave.rule}
+                tiles={seqWave.tiles}
+                litOrder={seqLitOrder}
+                hintTileIndex={seqHintTile}
+                streak={stats.streak}
+                theme={theme}
+                disabled={gameState !== 'playing' || seqTransitioning}
+                paused={gameState === 'paused' || gameState === 'gameover'}
+                interactiveMode="play"
+                reducedMotion={reducedMotion}
+                getBeatPulse={getBeatPulse}
+                getBeatFloat={getBeatFloat}
+                onTileTap={handleSequenceTileTap}
+                className="w-full h-full"
+              />
+            </div>
+          </div>
+
+          <p className="w-full text-center text-[11px] sm:text-xs text-[var(--text-subtle)] pb-1 px-4 select-none">
+            <span className="hidden sm:inline">
+              Keys 1–7 or tap in order on the beat · T theme · P pause
+            </span>
+            <span className="sm:hidden">Tap numbers in order on the beat</span>
+          </p>
+        </main>
       ) : activeMode === 'cross' && crossBoard ? (
         <main className="relative z-10 w-full h-[100dvh] flex flex-col justify-between overflow-hidden safe-pb">
           <CrossHud

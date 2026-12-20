@@ -67,15 +67,31 @@ import {
   CROSS_BOARD_SIZES,
   DEFAULT_CROSS_SIZE,
   DEFAULT_GAME_MODE,
+  DEFAULT_SEQUENCE_RULE,
   DEFAULT_SETTINGS,
   DEFAULT_THEME_ID,
+  GAME_MODES,
   RANDOM_TRACK_ID,
+  SEQUENCE_RULES,
   THEME_IDS,
   type CellCount,
   type CrossBoardSize,
   type MathLevel,
   type Operation,
+  type SequenceRule,
 } from './types';
+import {
+  SEQUENCE_WAVE_CLEAR_BONUS,
+  SEQUENCE_WAVE_SIZE,
+  buildPrismHexLayout,
+  buildSequenceSlice,
+  buildSequenceWave,
+  computeSequenceHitPoints,
+  evaluateSequenceBeatTiming,
+  getShowcaseSequenceWave,
+  isPrime,
+  nthSequenceValue,
+} from './sequence';
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -1022,4 +1038,92 @@ test('a completed hive enters one ten-second bonus only when links remain', asyn
   const colors = Array.from({ length: 200 }, (_, i) => crossLinkColor(i));
   assert.equal(new Set(colors).size, colors.length);
   assert.equal(crossLinkColor(3), crossLinkColor(3));
+});
+
+test('Pulse Count sequence rules generate exact counting, odd, even, and prime series', () => {
+  assert.deepEqual([...GAME_MODES], ['rhythm', 'cross', 'sequence']);
+  assert.deepEqual([...SEQUENCE_RULES], ['count', 'odd', 'even', 'prime']);
+  assert.equal(DEFAULT_SETTINGS.sequenceRule, DEFAULT_SEQUENCE_RULE);
+
+  assert.equal(isPrime(0), false);
+  assert.equal(isPrime(1), false);
+  assert.equal(isPrime(2), true);
+  assert.equal(isPrime(3), true);
+  assert.equal(isPrime(4), false);
+  assert.equal(isPrime(17), true);
+  assert.equal(isPrime(19), true);
+  assert.equal(isPrime(21), false);
+  assert.equal(isPrime(97), true);
+
+  assert.deepEqual(buildSequenceSlice('count', 0, 7), [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(buildSequenceSlice('count', 7, 4), [8, 9, 10, 11]);
+  assert.deepEqual(buildSequenceSlice('odd', 0, 7), [1, 3, 5, 7, 9, 11, 13]);
+  assert.deepEqual(buildSequenceSlice('even', 0, 7), [2, 4, 6, 8, 10, 12, 14]);
+  assert.deepEqual(buildSequenceSlice('prime', 0, 7), [2, 3, 5, 7, 11, 13, 17]);
+  assert.deepEqual(buildSequenceSlice('prime', 7, 4), [19, 23, 29, 31]);
+
+  for (let i = 0; i < 30; i++) {
+    assert.equal(isPrime(nthSequenceValue('prime', i)), true);
+    assert.equal(nthSequenceValue('odd', i) % 2, 1);
+    assert.equal(nthSequenceValue('even', i) % 2, 0);
+  }
+});
+
+test('Pulse Count waves are distinct, shuffled, contain all 7 targets, and evaluate beat timing cleanly', () => {
+  const rng = mulberry32(2027);
+  for (const rule of SEQUENCE_RULES as readonly SequenceRule[]) {
+    for (let waveNum = 1; waveNum <= 4; waveNum++) {
+      const wave = buildSequenceWave(rule, waveNum, rng);
+      assert.equal(wave.orderedValues.length, SEQUENCE_WAVE_SIZE);
+      assert.equal(wave.tiles.length, SEQUENCE_WAVE_SIZE);
+      assert.equal(new Set(wave.tiles).size, SEQUENCE_WAVE_SIZE);
+      assert.deepEqual([...wave.tiles].sort((a, b) => a - b), wave.orderedValues);
+      assert.notDeepEqual(wave.tiles, wave.orderedValues, 'wave tiles should not stay strictly sorted');
+    }
+
+    const showcase = getShowcaseSequenceWave(rule);
+    assert.equal(showcase.tiles.length, SEQUENCE_WAVE_SIZE);
+    assert.deepEqual([...showcase.tiles].sort((a, b) => a - b), showcase.orderedValues);
+  }
+
+  // Timing windows near beat 0/1 -> perfect, slightly off -> great, halfway -> good
+  assert.equal(evaluateSequenceBeatTiming(0.0).tier, 'perfect');
+  assert.equal(evaluateSequenceBeatTiming(0.92).tier, 'perfect');
+  assert.equal(evaluateSequenceBeatTiming(0.18).tier, 'perfect');
+  assert.equal(evaluateSequenceBeatTiming(0.30).tier, 'great');
+  assert.equal(evaluateSequenceBeatTiming(0.70).tier, 'great');
+  assert.equal(evaluateSequenceBeatTiming(0.50).tier, 'good');
+  assert.equal(evaluateSequenceBeatTiming(0.50).advancesStreak, false);
+
+  const hit = computeSequenceHitPoints({ tier: 'perfect', streakBefore: 4, isWaveClear: true });
+  assert.equal(hit.base, 120);
+  assert.equal(hit.streakBonus, 60);
+  assert.equal(hit.waveBonus, SEQUENCE_WAVE_CLEAR_BONUS);
+  assert.equal(hit.total, 120 + 60 + SEQUENCE_WAVE_CLEAR_BONUS);
+
+  // Flat-top prism layout fits cleanly inside both mobile and desktop containers
+  for (const [w, h] of [[340, 380], [540, 560]] as const) {
+    const lay = buildPrismHexLayout(w, h, 14);
+    assert.equal(lay.cells.length, 7);
+    assert.equal(lay.cells.filter((c) => c.isCenter).length, 1);
+    for (const c of lay.cells) {
+      for (const v of c.vertices) {
+        assert.ok(v.x >= 0 && v.x <= w, `prism x out of bounds: ${v.x} in ${w}`);
+        assert.ok(v.y >= 0 && v.y <= h, `prism y out of bounds: ${v.y} in ${h}`);
+      }
+    }
+  }
+
+  // Persistence & best key isolation for sequence mode
+  assert.equal(sanitizeSettings({ mode: 'sequence', sequenceRule: 'prime' }).mode, 'sequence');
+  assert.equal(sanitizeSettings({ mode: 'sequence', sequenceRule: 'prime' }).sequenceRule, 'prime');
+  assert.equal(sanitizeSettings({ mode: 'sequence', sequenceRule: 'bogus' as never }).sequenceRule, 'count');
+  assert.equal(
+    settingsBestKey({ mode: 'sequence', sequenceRule: 'prime', operation: 'add', mathLevel: 'challenge', cellCount: 5 }),
+    'seq:prime:challenge'
+  );
+  assert.notEqual(
+    settingsBestKey({ mode: 'sequence', sequenceRule: 'odd', operation: 'add', mathLevel: 'beginner', cellCount: 5 }),
+    settingsBestKey({ mode: 'sequence', sequenceRule: 'even', operation: 'add', mathLevel: 'beginner', cellCount: 5 })
+  );
 });

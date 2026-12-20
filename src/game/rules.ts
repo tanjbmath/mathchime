@@ -214,10 +214,13 @@ export function summarizeRound(
 
 export function settingsBestKey(
   settings: Pick<GameSettings, 'operation' | 'mathLevel' | 'cellCount'> &
-    Partial<Pick<GameSettings, 'mode' | 'crossSize'>>
+    Partial<Pick<GameSettings, 'mode' | 'crossSize' | 'sequenceRule'>>
 ): string {
   if (settings.mode === 'cross') {
     return `cross:${settings.operation}:${settings.mathLevel}:${settings.crossSize ?? 19}`;
+  }
+  if (settings.mode === 'sequence') {
+    return `seq:${settings.sequenceRule ?? 'count'}:${settings.mathLevel}`;
   }
   return `${settings.operation}:${settings.mathLevel}:${settings.cellCount}`;
 }
