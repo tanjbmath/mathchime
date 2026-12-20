@@ -1,3 +1,4 @@
+import { getTheme } from '../game/themes';
 import React from 'react';
 import { Home, Play, RotateCcw, Trophy } from 'lucide-react';
 import { operationLabel } from '../game/questions';
@@ -95,12 +96,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   const isSequence = summary.settings.mode === 'sequence';
   const track = getTrack(summary.settings.trackId);
   const levelLabel = MATH_LEVELS.find(level => level.id === summary.settings.mathLevel)?.label;
-  const topHeadline =
-    theme === 'ember'
-      ? 'Ember Master!'
-      : theme === 'aurora'
-        ? 'Aurora Master!'
-        : 'Reef Master!';
+  const topHeadline = `${getTheme(theme).name} Master!`;
   const endedNoMoves = isCross && Boolean(summary.endedNoMoves);
   const hiveLit = isCross && (summary.boardsCleared ?? 0) > 0;
   const bonusText = summary.bonusLinks === undefined ? '' : ` · ${summary.bonusLinks} bonus ${summary.bonusLinks === 1 ? 'link' : 'links'}`;

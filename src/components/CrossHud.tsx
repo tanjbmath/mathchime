@@ -1,17 +1,15 @@
 import React from 'react';
 import {
-  Flame,
   Lightbulb,
-  MoonStar,
   Pause,
   Sparkles,
   Volume2,
   VolumeX,
-  Waves,
 } from 'lucide-react';
 import { evaluateCrossEquation } from '../game/cross';
 import { operationSymbol } from '../game/questions';
 import { getComboTier } from '../game/rules';
+import { themeIcons } from './themeIcons';
 import { getTheme } from '../game/themes';
 import {
   DEFAULT_THEME_ID,
@@ -79,7 +77,7 @@ export const CrossHud: React.FC<CrossHudProps> = ({
   onPause,
 }) => {
   const themeDef = getTheme(theme);
-  const ThemeIcon = theme === 'ember' ? Flame : theme === 'aurora' ? MoonStar : Waves;
+  const ThemeIcon = themeIcons[theme];
   const combo = getComboTier(stats.streak, theme);
   const displayTime = Math.max(0, Math.ceil(secondsLeft));
   const justBroke = stats.streak === 0 && feedback?.kind === 'wrong';

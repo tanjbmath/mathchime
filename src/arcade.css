@@ -75,6 +75,34 @@
   --shine: #ffe06a;
   --edge: #fc7011;
 }
+[data-theme="disco"] .sequence-impact[data-timing-tier="great"] {
+  --shine: #39faff;
+  --edge: #3852ff;
+}
+[data-theme="bloom"] .sequence-impact[data-timing-tier="great"] {
+  --shine: #ffcfda;
+  --edge: #d1246b;
+}
+:is([data-theme="disco"], [data-theme="bloom"]) .sequence-impact[data-timing-tier="perfect"] {
+  --shine: var(--accent-gold);
+  --edge: #fa287e;
+}
+[data-theme="ember"] .sequence-impact[data-timing-tier="great"] {
+  --shine: #ffb562;
+  --edge: #ff3815;
+}
+[data-theme="ember"] .sequence-impact[data-timing-tier="perfect"] {
+  --shine: #fff08a;
+  --edge: #ff531b;
+}
+[data-theme="aurora"] .sequence-impact[data-timing-tier="great"] {
+  --shine: #94ffe1;
+  --edge: #8853ff;
+}
+[data-theme="aurora"] .sequence-impact[data-timing-tier="perfect"] {
+  --shine: #ffe985;
+  --edge: #df48c9;
+}
 .sequence-impact:not([data-timing-tier="good"]) {
   flex-wrap: wrap;
   width: 100%;

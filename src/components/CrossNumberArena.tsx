@@ -17,6 +17,7 @@ import {
 } from '../game/cross';
 import { POINTY_HEX_CLIP_PATH } from '../game/hex';
 import { operationSymbol } from '../game/questions';
+import { drawImpactCrest, drawThemeMote, protectDigits, traceStageRing } from './themeImpact';
 import { createTileGlass, drawHitFlare, showcaseGleam } from './tileGlass';
 import { getComboTier } from '../game/rules';
 import { getTheme, type ThemeDefinition, type TileFacetPalette } from '../game/themes';
@@ -158,7 +159,7 @@ interface CrossShard {
   age: number;
   life: number;
   color: string;
-  kind: 'bubble' | 'droplet' | 'anvil' | 'chip' | 'prism' | 'star4';
+  kind: 'bubble' | 'droplet' | 'anvil' | 'ember' | 'chip' | 'prism' | 'star4' | 'disco' | 'bloom';
 }
 
 interface CrossPopup {
@@ -925,7 +926,7 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
                 y: o.y,
                 vx: vx * 1.15,
                 vy: vy - 35,
-                gravity: 260,
+                gravity: i % 3 === 0 ? -125 : 260,
                 drag: 0.96,
                 rot: Math.atan2(vy, vx),
                 vrot: (Math.random() - 0.5) * 9,
@@ -933,7 +934,17 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
                 size: i % 3 === 0 ? 6.5 : 4.5 + Math.random() * 4,
                 life: 0.55 + Math.random() * 0.35,
                 color,
-                kind: i % 2 === 0 ? 'anvil' : 'chip',
+                kind: i % 3 === 0 ? 'ember' : i % 2 === 0 ? 'anvil' : 'chip',
+              });
+            } else if (opts.themeId === 'disco' || opts.themeId === 'bloom') {
+              const music = opts.themeId === 'disco';
+              spawnShard({
+                x: o.x, y: o.y, vx: vx * 1.12, vy: vy - 55,
+                gravity: music ? 135 : 72, drag: .955,
+                rot: Math.random() * Math.PI, vrot: (Math.random() - .5) * 6,
+                wobble: 0, size: 6 + Math.random() * 4,
+                life: .7 + Math.random() * .26, color,
+                kind: i % 3 ? opts.themeId : 'prism',
               });
             } else if (opts.themeId === 'aurora') {
               spawnShard({
@@ -2075,6 +2086,20 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
               ctx.strokeStyle = g.color;
               ctx.stroke();
             }
+          } else if (th.id === 'disco' || th.id === 'bloom') {
+            const music = th.id === 'disco';
+            ctx.beginPath();
+            for (let i = -24; i <= 24; i++) {
+              const x = span * i / 24;
+              const y = Math.cos(i * .064) * (13 + Math.sin(i * (music ? .95 : .24) - p * 6) * 9);
+              ctx.lineTo(x, y);
+            }
+            ctx.lineWidth = 6 * (1 - p * .4);
+            ctx.strokeStyle = g.color;
+            ctx.stroke();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = g.coreColor;
+            ctx.stroke();
           } else {
             // Aurora: faceted crystalline diamond-chevron prism vane + dashed meridian
             const peak = 16 + ease * 10;
@@ -2267,6 +2292,9 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
 
           ctx.save();
           ctx.translate(b.x, b.y);
+          if (!reduced && th.id !== 'reef' && (b.isIntersection || b.delay === 0)) {
+            drawImpactCrest(ctx, th.id, r, p);
+          }
           ctx.rotate(rot);
           ctx.globalAlpha = alpha;
           ctx.lineCap = 'round';
@@ -2314,6 +2342,11 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
               ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
               ctx.stroke();
             }
+          } else if (th.id === 'disco' || th.id === 'bloom') {
+            traceStageRing(ctx, th.id === 'bloom', 0, 0, r, rot);
+            ctx.strokeStyle = b.color;
+            ctx.lineWidth = 3;
+            ctx.stroke();
           } else {
             // Aurora: 6-point rotating constellation star-compass
             ctx.lineWidth = 2.6 * (1 - p * 0.45);
@@ -2360,6 +2393,11 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
 
         // 12. Orthogonal Pooled Shards
         const shards = shardsRef.current;
+        const mask = (th.id === 'disco' || th.id === 'bloom') && shards.some(s => s.active);
+        if (mask) {
+          ctx.save();
+          protectDigits(ctx, lay, lay.cells);
+        }
         for (let i = 0; i < shards.length; i++) {
           const s = shards[i];
           if (!s.active) continue;
@@ -2386,8 +2424,18 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
 
           ctx.save();
           ctx.translate(s.x, s.y);
-          ctx.rotate(s.rot);
           ctx.globalAlpha = alpha;
+          if (s.kind === 'disco' || s.kind === 'bloom') {
+            drawThemeMote(ctx, s.kind, sz, s.rot + s.age * 6);
+            ctx.restore();
+            continue;
+          }
+          if (s.kind === 'ember' || s.kind === 'star4') {
+            drawThemeMote(ctx, s.kind === 'ember' ? 'ember' : 'aurora', sz, s.rot + s.age * 9);
+            ctx.restore();
+            continue;
+          }
+          ctx.rotate(s.rot);
           if (s.kind === 'bubble') {
             ctx.beginPath();
             ctx.arc(0, 0, sz, 0, Math.PI * 2);
@@ -2428,13 +2476,11 @@ export const CrossNumberArena = forwardRef<CrossNumberArenaHandle, CrossNumberAr
             ctx.lineCap = 'round';
             ctx.strokeStyle = s.color;
             drawFrostPrism(ctx, sz * 1.15);
-          } else {
-            drawFourPointStar(ctx, sz * 1.15);
-            ctx.fillStyle = s.color;
-            ctx.fill();
           }
           ctx.restore();
         }
+
+        if (mask) ctx.restore();
 
         // 13. Equation Stamp & Board Clear Popups
         const popups = popupsRef.current;

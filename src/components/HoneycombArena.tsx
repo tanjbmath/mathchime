@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { POINTY_HEX_CLIP_PATH, buildHexClusterLayout } from '../game/hex';
+import { drawImpactCrest, drawThemeMote, protectDigits, traceStageRing } from './themeImpact';
 import { createTileGlass, drawHitFlare, showcaseGleam } from './tileGlass';
 import { getComboTier } from '../game/rules';
 import { getTheme, type SparkShape, type ThemeDefinition } from '../game/themes';
@@ -1218,7 +1219,10 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
               rIdx === 0
                 ? `rgba(${combo.primaryRgb}, ${(0.22 + combo.tier * 0.08).toFixed(2)})`
                 : `rgba(${combo.secondaryRgb}, ${(0.18 + combo.tier * 0.06).toFixed(2)})`;
-            if (fx.auraShape === 'diamond') {
+            if (fx.auraShape === 'meter' || fx.auraShape === 'rosette') {
+              traceStageRing(ctx, fx.auraShape === 'rosette', hcx, hcy, rr, rot);
+              ctx.stroke();
+            } else if (fx.auraShape === 'diamond') {
               ctx.setLineDash([]);
               for (let d = 0; d < 2; d++) {
                 ctx.beginPath();
@@ -1841,7 +1845,12 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
             const py = ocy + Math.sin(baseA) * ry;
             const pr = 3.0 + (k % 2 === 0 ? 0.9 : 0) + beatPulse * 1.1;
             const colHex = k % 2 === 0 ? combo.primary : combo.secondary;
-            if (fx.orbStyle === 'diamond') {
+            if (fx.orbStyle === 'note' || fx.orbStyle === 'blossom') {
+              ctx.save();
+              ctx.translate(px, py);
+              drawThemeMote(ctx, fx.orbStyle === 'note' ? 'disco' : 'bloom', pr * 2.2, animTime + k);
+              ctx.restore();
+            } else if (fx.orbStyle === 'diamond') {
               const tangent = Math.atan2(Math.cos(baseA) * ry, -Math.sin(baseA) * rx);
               ctx.save();
               ctx.translate(px, py);
@@ -1902,6 +1911,12 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
         // LAYER 5A: Expanding shockwave rings (hex / starburst / circle+ticks)
         // ------------------------------------------------------------------
         const shockwaves = shockwavesRef.current;
+        const mask = (th.id === 'disco' || th.id === 'bloom') &&
+          (shockwaves.some(sw => sw.active) || sparksRef.current.some(sp => sp.active) || arcsRef.current.some(arc => arc.active));
+        if (mask) {
+          ctx.save();
+          protectDigits(ctx, lay, [...lay.cells, ...lay.questionCells]);
+        }
         for (let i = 0; i < shockwaves.length; i++) {
           const sw = shockwaves[i];
           if (!sw.active) continue;
@@ -1918,9 +1933,17 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           const alpha = (1 - t) * (1 - t * 0.35);
 
           ctx.save();
+          if (sw.hit && !reduced && th.id !== 'reef') {
+            ctx.save();
+            ctx.translate(sw.cx, sw.cy);
+            drawImpactCrest(ctx, th.id, rNow, t);
+            ctx.restore();
+          }
           const traceShockwave = () => {
             ctx.beginPath();
-            if (fx.shockwaveShape === 'starburst') {
+            if (fx.shockwaveShape === 'record' || fx.shockwaveShape === 'flower') {
+              traceStageRing(ctx, fx.shockwaveShape === 'flower', sw.cx, sw.cy, rNow, sw.rotation + t);
+            } else if (fx.shockwaveShape === 'starburst') {
               const baseRot = sw.rotation + t * 0.35;
               for (let d = 0; d < 2; d++) {
                 const rot = baseRot + (d * Math.PI) / 4;
@@ -2028,7 +2051,28 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
 
-          if (fx.arcStyle === 'bolt') {
+          if (fx.arcStyle === 'waveform' || fx.arcStyle === 'vine') {
+            const music = fx.arcStyle === 'waveform';
+            ctx.globalAlpha = fade;
+            ctx.strokeStyle = arc.color;
+            ctx.lineWidth = arc.width;
+            ctx.beginPath();
+            for (let j = 0; j <= 32; j++) {
+              const u = j / 32;
+              const pt = sampleBez(tTail + (tHead - tTail) * u);
+              const offset = Math.sin(u * Math.PI) * Math.sin(u * Math.PI * 2 * (music ? 7 : 1.5) - animTime * 7) * 10;
+              ctx.lineTo(pt.x + pt.nx * offset, pt.y + pt.ny * offset);
+            }
+            ctx.stroke();
+            ctx.lineWidth *= .34;
+            ctx.strokeStyle = '#fff';
+            ctx.stroke();
+            if (!reduced) {
+              const head = sampleBez(tHead);
+              ctx.translate(head.x, head.y);
+              drawThemeMote(ctx, music ? 'disco' : 'bloom', 8, animTime);
+            }
+          } else if (fx.arcStyle === 'bolt') {
             const steps = 12;
             const stepTick = Math.floor(animTime * 18);
             const traceBolt = () => {
@@ -2203,40 +2247,10 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
             ctx.beginPath();
             ctx.arc(-sz * 0.32, -sz * 0.32, Math.max(0.9, sz * 0.26), 0, Math.PI * 2);
             ctx.fill();
-          } else if (sp.shape === 'ember') {
-            const tilt = Math.max(-0.35, Math.min(0.35, sp.vx * 0.004));
-            ctx.rotate(tilt);
-            ctx.fillStyle = sp.color;
-            ctx.beginPath();
-            ctx.moveTo(0, -sz * 1.45);
-            ctx.quadraticCurveTo(sz * 1.05, -sz * 0.05, 0, sz * 0.95);
-            ctx.quadraticCurveTo(-sz * 1.05, -sz * 0.05, 0, -sz * 1.45);
-            ctx.closePath();
-            ctx.fill();
-            ctx.fillStyle = '#fffbe6';
-            ctx.beginPath();
-            ctx.moveTo(0, -sz * 0.65);
-            ctx.quadraticCurveTo(sz * 0.45, sz * 0.08, 0, sz * 0.55);
-            ctx.quadraticCurveTo(-sz * 0.45, sz * 0.08, 0, -sz * 0.65);
-            ctx.closePath();
-            ctx.fill();
-          } else if (sp.shape === 'petal') {
-            ctx.rotate(sp.rot);
-            ctx.strokeStyle = sp.color;
-            ctx.lineWidth = Math.max(1.2, sz * 0.24);
-            ctx.lineCap = 'round';
-            const arm = sz * 1.25;
-            ctx.beginPath();
-            for (let k = 0; k < 3; k++) {
-              const a = (Math.PI / 3) * k;
-              ctx.moveTo(-Math.cos(a) * arm, -Math.sin(a) * arm);
-              ctx.lineTo(Math.cos(a) * arm, Math.sin(a) * arm);
-            }
-            ctx.stroke();
-            ctx.fillStyle = '#ffffff';
-            ctx.beginPath();
-            ctx.arc(0, 0, Math.max(1.0, sz * 0.3), 0, Math.PI * 2);
-            ctx.fill();
+          } else if (sp.shape === 'note' || sp.shape === 'blossom') {
+            drawThemeMote(ctx, sp.shape === 'note' ? 'disco' : 'bloom', sz * 1.35, sp.rot + sp.age * 6);
+          } else if (sp.shape === 'ember' || sp.shape === 'petal') {
+            drawThemeMote(ctx, sp.shape === 'ember' ? 'ember' : 'aurora', sz, sp.rot + sp.age * 10);
           } else if (sp.shape === 'star') {
             ctx.rotate(sp.rot);
             ctx.fillStyle = sp.color;
@@ -2271,6 +2285,8 @@ export const HoneycombArena = forwardRef<HoneycombArenaHandle, HoneycombArenaPro
           }
           ctx.restore();
         }
+
+        if (mask) ctx.restore();
 
         // ------------------------------------------------------------------
         // LAYER 5D: Floating on-canvas combo & milestone callouts

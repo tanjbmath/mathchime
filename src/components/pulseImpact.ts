@@ -1,7 +1,18 @@
+import type { ThemeId } from '../game/types';
+import { drawImpactCrest } from './themeImpact';
 import type { SequenceTimingTier } from '../game/sequence';
 
 export const impactDuration = { perfect: .72, great: .53, good: 0 } satisfies Record<SequenceTimingTier, number>;
 const tau = Math.PI * 2;
+
+// Reef retains its original Great and Perfect accents.
+export const pulseColors = {
+  reef:   { great: '#52ffe0', greatEdge: '#009dff', perfectEdge: '#ff7628', sparks: '#ff9235', sweep: '#ff742d' },
+  ember:  { great: '#ffab54', greatEdge: '#ff3215', perfectEdge: '#ff531b', sparks: '#ff5821', sweep: '#ff4114' },
+  aurora: { great: '#94ffe1', greatEdge: '#9862ff', perfectEdge: '#ff71db', sparks: '#76ffde', sweep: '#b37aff' },
+  disco:  { great: '#39faff', greatEdge: '#3852ff', perfectEdge: '#ff219d', sparks: '#ff3db6', sweep: '#ff15b7' },
+  bloom:  { great: '#ffbccc', greatEdge: '#ff4880', perfectEdge: '#fa587d', sparks: '#ffc2e1', sweep: '#ee527b' },
+} satisfies Record<ThemeId, Record<string, string>>;
 
 // Coordinates in these effects are fractions of the struck key or dial radius.
 function flare(ctx: CanvasRenderingContext2D, x: number, radius: number) {
@@ -24,7 +35,7 @@ export interface DialSweep {
   accent: string;
 }
 
-export function drawDialSweep(ctx: CanvasRenderingContext2D, radius: number, sweep: DialSweep) {
+export function drawDialSweep(ctx: CanvasRenderingContext2D, radius: number, sweep: DialSweep, theme: ThemeId) {
   const { age: t, clear, color, accent } = sweep;
   const travel = 1 - (1 - t) ** 3;
   const fade = (1 - t) ** 1.5;
@@ -40,6 +51,8 @@ export function drawDialSweep(ctx: CanvasRenderingContext2D, radius: number, swe
   ctx.fillStyle = halo;
   ctx.globalAlpha = fade * (clear ? 1 : .74);
   ctx.fillRect(-1.35, -1.35, 2.7, 2.7);
+
+  if (theme !== 'reef') drawImpactCrest(ctx, theme, 1.03, t);
 
   // Equalizer spikes fire in sequence as the two comets pass.
   ctx.lineCap = 'round';
@@ -81,12 +94,13 @@ export function drawPulseImpact(
   tier: 'great' | 'perfect',
   t: number,
   color: string,
+  theme: ThemeId,
 ) {
   const perfect = tier === 'perfect';
   const travel = 1 - (1 - t) ** 4;
   const fade = (1 - t) ** 1.6;
   const reach = .8 + travel * (perfect ? 2.18 : 1.37);
-  const accent = perfect ? '#ff7628' : '#009dff';
+  const accent = perfect ? pulseColors[theme].perfectEdge : pulseColors[theme].greatEdge;
   ctx.save();
   ctx.scale(radius, radius);
   ctx.lineCap = 'round';
@@ -98,6 +112,8 @@ export function drawPulseImpact(
   ctx.fillStyle = bloom;
   ctx.globalAlpha = fade * .87;
   ctx.fillRect(-4, -4, 8, 8);
+
+  if (theme !== 'reef') drawImpactCrest(ctx, theme, reach, t);
 
   // Long tapered rays shoot past the leading ring and break into sparks.
   const rays = perfect ? 18 : 12;

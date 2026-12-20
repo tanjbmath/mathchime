@@ -1,12 +1,12 @@
 import { DEFAULT_THEME_ID, THEME_IDS, type ThemeId } from './types';
 
-export type ThemeAmbientKind = 'caustics' | 'sunbeams' | 'aurora';
-export type ThemeMoteKind = 'bubbles' | 'embers' | 'stars';
-export type ComboShockwaveShape = 'hex' | 'starburst' | 'circle';
-export type ComboArcStyle = 'ribbon' | 'bolt' | 'braid';
-export type ComboOrbStyle = 'pearl' | 'diamond' | 'star';
-export type ComboAuraShape = 'hex' | 'diamond' | 'circle';
-export type SparkShape = 'diamond' | 'star' | 'bubble' | 'streak' | 'ember' | 'petal';
+export type ThemeAmbientKind = 'spectrum' | 'pond' | 'caustics' | 'sunbeams' | 'aurora';
+export type ThemeMoteKind = 'pixels' | 'petals' | 'bubbles' | 'embers' | 'stars';
+export type ComboShockwaveShape = 'record' | 'flower' | 'hex' | 'starburst' | 'circle';
+export type ComboArcStyle = 'waveform' | 'vine' | 'ribbon' | 'bolt' | 'braid';
+export type ComboOrbStyle = 'note' | 'blossom' | 'pearl' | 'diamond' | 'star';
+export type ComboAuraShape = 'meter' | 'rosette' | 'hex' | 'diamond' | 'circle';
+export type SparkShape = 'note' | 'blossom' | 'diamond' | 'star' | 'bubble' | 'streak' | 'ember' | 'petal';
 
 export type ComboTierLevel = 0 | 1 | 2 | 3 | 4;
 
@@ -681,10 +681,105 @@ export const AURORA_THEME: ThemeDefinition = {
   },
 };
 
+// A single set of stage colours drives tiles, the mascot, beat rail and combo tiers.
+function stageTheme(id: 'disco' | 'bloom'): ThemeDefinition {
+  const disco = id === 'disco';
+  const name = disco ? 'Disco' : 'Bloom';
+  const ink = disco ? '#0a0524' : '#031d20';
+  const primary = disco ? '#39faff' : '#ffabc1';
+  const secondary = disco ? '#ff61cf' : '#78ffd0';
+  const gold = disco ? '#fff35b' : '#ffe29a';
+  const deep = disco ? '#345aff' : '#169c84';
+  const warm = disco ? '#ff169c' : '#eb537d';
+  const stage = disco ? '#241064' : '#084338';
+  const base = AURORA_THEME;
+  const rgb = (hex: string, scale = 1) => [1, 3, 5]
+    .map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * scale)).join(', ');
+  const facets = (edge: string, hue: string, light: number): TileFacetPalette => ({
+    bevelTop: edge, bevelMid: hue, bevelBot: 'rgb(' + rgb(hue, .33) + ')',
+    faceTop: 'rgb(' + rgb(hue, light) + ')', faceMid: 'rgb(' + rgb(hue, light * .62) + ')',
+    faceBot: 'rgb(' + rgb(hue, light * .29) + ')',
+  });
+  const labels = disco ? ['', 'Bass', 'Groove', 'Drop', 'Disco'] : ['', 'Bud', 'Petal', 'Spring', 'Bloom'];
+  const colors = [primary, primary, secondary, gold, primary, gold];
+  const spark = disco ? 'note' : 'blossom';
+  return {
+    id, name, fxStyle: id,
+    backdrop: {
+      ...base.backdrop,
+      ambient: disco ? 'spectrum' : 'pond', motes: disco ? 'pixels' : 'petals',
+      bgStops: disco ? ['#390959', '#1c093b', '#0d0626', '#04031a']
+        : ['#376163', '#103f46', '#04232c', '#01141b'],
+    },
+    arena: {
+      ...base.arena,
+      dormantRing1Fill: stage, dormantRing2Fill: ink, dormantRing1Inner: ink,
+      dormantRing1Stroke: primary + '40', dormantRing2Stroke: secondary + '27',
+      chassisRimFill: stage, chassisChannelFill: ink, chassisRimStroke: primary + '80',
+      question: {
+        ...base.arena.question,
+        idle: facets(primary, warm, .33), countin: facets(gold, warm, .72),
+        active: facets('#fffafa', warm, .78), lit: facets('#ffdded', warm, .6),
+        strokeActive: '#fff0fa', strokeIdle: warm, strokeLit: '#ffd8e4',
+        textStroke: '#2a041c', dotIdle: '#ffacca', revealOp: gold, answerOp: gold,
+      },
+      answer: {
+        ...base.arena.answer,
+        base: facets(secondary, deep, .75), showcaseA: facets(primary, deep, .78),
+        showcaseB: facets(secondary, deep, .64), answerHigh: facets('#edffff', deep, .95),
+        answerLow: facets(primary, deep, .81), preview: facets(primary, deep, .58),
+        waiting: facets(deep, stage, .83), correct: facets('#ffffec', gold, .73),
+        focusRing: gold, showcaseNode: primary, strokeAnswerRgb: rgb(primary),
+        strokeIdle: secondary + '77', textStrokeIdle: ink, textIdle: '#ffffff',
+      },
+      seamQuestionRgb: rgb(warm), seamAnswerRgb: rgb(primary), seamIdleRgb: rgb(secondary),
+      packetQuestionRgba: warm + '90', packetAnswerRgba: primary + '99', packetIdleRgba: secondary + '75',
+      rivetQuestion: gold, rivetAnswer: primary, rivetIdle: secondary,
+      rippleDefault: primary, tier0PopupColor: gold, tier0SparkPalette: [primary, secondary, gold, '#ffffff'],
+      showcaseSparkPalette: [primary, secondary, gold],
+    },
+    fx: {
+      shockwaveShape: disco ? 'record' : 'flower', arcStyle: disco ? 'waveform' : 'vine',
+      orbStyle: spark, auraShape: disco ? 'meter' : 'rosette',
+      shapesTier0: [spark, 'streak'], shapesTier1: [spark, 'diamond', spark, 'streak'],
+      shapesTier2: [spark, 'star', 'streak', spark, 'diamond'],
+      showcaseShapes: [spark, 'diamond'], breakShapes: ['diamond', 'streak'],
+    },
+    comboTiers: base.comboTiers.map(({tier, minStreak, nextThreshold}) => {
+      const color = colors[tier], next = colors[tier + 1];
+      return {
+        tier, minStreak, nextThreshold, label: labels[tier],
+        primary: color, secondary: next, tertiary: '#fffcef',
+        primaryRgb: rgb(color), secondaryRgb: rgb(next),
+        hudText: tier ? color : '#ffffff', hudLabel: color, hudBar: color,
+        hudBarGradient: tier === 4 ? `linear-gradient(90deg, ${primary}, ${secondary}, ${gold})` : undefined,
+      };
+    }),
+    beatRail: {
+      ...base.beatRail, answerActiveFill: primary, revealActiveFill: secondary, countinFill: gold,
+      answerPassedFill: primary + '60', revealPassedFill: secondary + '66',
+      answerIdleFill: stage, revealIdleFill: ink, answerIdleStroke: primary, revealIdleStroke: secondary,
+      answerText: primary, idleText: '#fff3ed', trackBg: ink, trackBorderIdle: secondary + '66',
+      zoneBg: primary + '33', zoneBorder: primary + 'aa', fillAnswer: primary, fillIdle: secondary,
+    },
+    emblem: {
+      tide: ['#fff', '#fffbf6', primary, deep], chime: ['#fff', gold, secondary, warm],
+      star: gold, outline: ink,
+    },
+    companion: {
+      ...base.companion, bellStops: ['#fff', primary, deep], rimStops: [primary, gold, secondary],
+      tentacleA: secondary, tentacleB: primary, antennaStroke: gold, outlineStroke: ink,
+      visorFill: ink, visorStroke: deep, eyeIdle: primary, eyeSuper: gold, moteA: secondary, moteB: primary,
+    },
+  };
+}
+
 export const THEMES: Record<ThemeId, ThemeDefinition> = {
   reef: REEF_THEME,
   ember: EMBER_THEME,
   aurora: AURORA_THEME,
+  disco: stageTheme('disco'),
+  bloom: stageTheme('bloom'),
 };
 
 export const THEME_LIST: readonly ThemeDefinition[] = THEME_IDS.map((id) => THEMES[id]);

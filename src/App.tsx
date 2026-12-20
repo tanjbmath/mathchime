@@ -1772,6 +1772,9 @@ export default function App() {
     <div className="relative w-full min-h-[100dvh] bg-[var(--bg-void)] text-[var(--text-primary)] overflow-x-hidden">
       <SpaceBackdrop
         home={gameState === 'title'}
+        getBeatPulse={getBeatPulse}
+        hits={stats.correct}
+        streak={stats.streak}
         theme={theme}
         reducedMotion={reducedMotion}
         paused={gameState === 'paused' || gameState === 'gameover'}

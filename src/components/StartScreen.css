@@ -124,6 +124,11 @@
   flex-shrink: 0;
 }
 
+:is([data-theme="disco"], [data-theme="bloom"]) .home-mode {
+  background: radial-gradient(ellipse 61% 85%, var(--bg-void) 15%, transparent 98%);
+  text-shadow: 0 1px 4px var(--bg-void), 0 2px 8px var(--bg-void);
+}
+
 .home-mode h1 {
   margin: 0;
   font-size: clamp(1.35rem, 3.2vw, 1.85rem);

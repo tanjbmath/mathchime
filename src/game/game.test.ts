@@ -712,18 +712,22 @@ test('random track selection stays within level and mode, avoids immediate repea
   assert.equal(migrated.trackId, RANDOM_TRACK_ID);
 });
 
-test('three themes cycle cleanly, sanitize invalid ids, and define distinct visual & combo FX profiles', () => {
-  assert.deepEqual([...THEME_IDS], ['reef', 'ember', 'aurora']);
-  assert.equal(THEME_LIST.length, 3);
+test('five themes cycle cleanly, sanitize invalid ids, and define distinct visual & combo FX profiles', () => {
+  assert.deepEqual([...THEME_IDS], ['reef', 'ember', 'aurora', 'disco', 'bloom']);
+  assert.equal(THEME_LIST.length, 5);
   assert.equal(DEFAULT_THEME_ID, 'reef');
 
   assert.equal(getNextThemeId('reef'), 'ember');
   assert.equal(getNextThemeId('ember'), 'aurora');
-  assert.equal(getNextThemeId('aurora'), 'reef');
+  assert.equal(getNextThemeId('aurora'), 'disco');
+  assert.equal(getNextThemeId('disco'), 'bloom');
+  assert.equal(getNextThemeId('bloom'), 'reef');
 
   assert.equal(isThemeId('reef'), true);
   assert.equal(isThemeId('ember'), true);
   assert.equal(isThemeId('aurora'), true);
+  assert.equal(isThemeId('disco'), true);
+  assert.equal(isThemeId('bloom'), true);
   assert.equal(isThemeId('neon'), false);
   assert.equal(isThemeId(null), false);
   assert.equal(sanitizeThemeId('ember'), 'ember');
@@ -731,15 +735,15 @@ test('three themes cycle cleanly, sanitize invalid ids, and define distinct visu
   assert.equal(sanitizeThemeId(undefined), 'reef');
 
   // Every theme must have distinct FX geometry, ambient style, mote style, and combo tier names
-  assert.equal(new Set(THEME_LIST.map((t) => t.fx.shockwaveShape)).size, 3);
-  assert.equal(new Set(THEME_LIST.map((t) => t.fx.arcStyle)).size, 3);
-  assert.equal(new Set(THEME_LIST.map((t) => t.fx.orbStyle)).size, 3);
-  assert.equal(new Set(THEME_LIST.map((t) => t.fx.auraShape)).size, 3);
-  assert.equal(new Set(THEME_LIST.map((t) => t.backdrop.ambient)).size, 3);
-  assert.equal(new Set(THEME_LIST.map((t) => t.backdrop.motes)).size, 3);
+  assert.equal(new Set(THEME_LIST.map((t) => t.fx.shockwaveShape)).size, THEME_IDS.length);
+  assert.equal(new Set(THEME_LIST.map((t) => t.fx.arcStyle)).size, THEME_IDS.length);
+  assert.equal(new Set(THEME_LIST.map((t) => t.fx.orbStyle)).size, THEME_IDS.length);
+  assert.equal(new Set(THEME_LIST.map((t) => t.fx.auraShape)).size, THEME_IDS.length);
+  assert.equal(new Set(THEME_LIST.map((t) => t.backdrop.ambient)).size, THEME_IDS.length);
+  assert.equal(new Set(THEME_LIST.map((t) => t.backdrop.motes)).size, THEME_IDS.length);
 
   const labelSets = THEME_LIST.map((t) => t.comboTiers.slice(1).map((c) => c.label).join('|'));
-  assert.equal(new Set(labelSets).size, 3, 'each theme should have distinct combo tier labels');
+  assert.equal(new Set(labelSets).size, THEME_IDS.length, 'each theme should have distinct combo tier labels');
 
   for (const id of THEME_IDS) {
     const th = getTheme(id);

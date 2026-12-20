@@ -1,3 +1,4 @@
+import { animateDisco, animatePond, paintDisco, paintPond } from './stageScenery';
 import { paintReef } from './reef';
 import React, { useEffect, useRef } from 'react';
 import { getTheme } from '../game/themes';
@@ -8,6 +9,8 @@ interface SpaceBackdropProps {
   reducedMotion: boolean;
   paused?: boolean;
   home?: boolean;
+  hits?: number;
+  streak?: number;
   getBeatPulse?: () => number;
 }
 
@@ -83,8 +86,15 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
   reducedMotion,
   paused = false,
   home = false,
+  hits = 0,
+  streak = 0,
+  getBeatPulse,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const feedback = useRef({ hits, streak });
+  useEffect(() => {
+    feedback.current = { hits, streak };
+  }, [hits, streak]);
   const reducedRef = useRef(reducedMotion);
   const pausedRef = useRef(paused);
 
@@ -110,7 +120,10 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
     let width = Math.max(1, window.innerWidth);
     let height = Math.max(1, window.innerHeight);
 
-    const MOTE_COUNT = home ? 48 : 34;
+    const stage = bd.ambient === 'spectrum' ? animateDisco : bd.ambient === 'pond' ? animatePond : null;
+    let lastHits = feedback.current.hits;
+    let hit = 0;
+    const MOTE_COUNT = stage ? 0 : home ? 48 : 34;
     const motes: AmbientMote[] = Array.from({ length: MOTE_COUNT }, (_, i) => {
       const x = Math.random() * width;
       const y = Math.random() * height;
@@ -170,6 +183,9 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
       bg.addColorStop(1, bd.bgStops[3]);
       sCtx.fillStyle = bg;
       sCtx.fillRect(0, 0, width, height);
+
+      if (bd.ambient === 'spectrum') return paintDisco(sCtx, width, height);
+      if (bd.ambient === 'pond') return paintPond(sCtx, width, height, home);
 
       // Theme-specific atmospheric light layer
       sCtx.save();
@@ -330,6 +346,17 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
 
     const drawMotes = (dt: number, elapsed: number, fullRedraw: boolean) => {
       const reduced = reducedRef.current;
+      if (stage) {
+        ctx.drawImage(staticCanvas, 0, 0);
+        const { hits, streak } = feedback.current;
+        if (hits > lastHits) hit = .68 + Math.min(10, streak) * .032;
+        lastHits = hits;
+        const beat = getBeatPulse?.() ?? 0;
+        const pulse = home && !beat ? .25 * (1 + Math.sin(elapsed * 5)) : beat;
+        stage(ctx, width, height, elapsed, reduced ? 0 : pulse, reduced ? 0 : hit, home);
+        hit = Math.max(0, hit - dt * 1.5);
+        return;
+      }
       if (fullRedraw) {
         ctx.drawImage(staticCanvas, 0, 0);
       } else {
@@ -447,7 +474,7 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
     let lastTs = performance.now();
     let elapsed = 0;
     let acc = 0;
-    const FRAME_INTERVAL = 1 / 18;
+    const FRAME_INTERVAL = stage ? 1 / 30 : 1 / 18;
 
     const render = (ts: number) => {
       if (reducedRef.current || pausedRef.current) return;
@@ -472,7 +499,7 @@ export const SpaceBackdrop: React.FC<SpaceBackdropProps> = ({
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
-  }, [theme, reducedMotion, paused, home]);
+  }, [theme, reducedMotion, paused, home, getBeatPulse]);
 
   return (
     <canvas

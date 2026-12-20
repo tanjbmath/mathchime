@@ -4,8 +4,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  Flame,
-  MoonStar,
   Play,
   Shuffle,
   Sparkles,
@@ -13,7 +11,6 @@ import {
   Users,
   Volume2,
   VolumeX,
-  Waves,
   Settings2,
   Music,
   Music2,
@@ -30,6 +27,7 @@ import {
 } from '../game/sequence';
 import { computeTotalPhrases, phraseDurationSec } from '../game/rules';
 import { generateQuestion } from '../game/questions';
+import { themeIcons } from './themeIcons';
 import { getTheme } from '../game/themes';
 import {
   getLevelBpmRange,
@@ -130,7 +128,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   );
 
   const themeDef = getTheme(theme);
-  const ThemeIcon = theme === 'ember' ? Flame : theme === 'aurora' ? MoonStar : Waves;
+  const ThemeIcon = themeIcons[theme];
   const isCross = settings.mode === 'cross';
   const isSequence = settings.mode === 'sequence';
   const isRhythm = settings.mode === 'rhythm';

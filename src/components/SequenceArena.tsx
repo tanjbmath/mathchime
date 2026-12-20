@@ -7,7 +7,8 @@ import {
   type SequenceTimingTier,
 } from '../game/sequence';
 import { DEFAULT_THEME_ID, type SequenceRule, type ThemeId } from '../game/types';
-import { drawDialSweep, drawPulseImpact, impactDuration, type DialSweep } from './pulseImpact';
+import { drawThemeMote } from './themeImpact';
+import { drawDialSweep, drawPulseImpact, impactDuration, pulseColors, type DialSweep } from './pulseImpact';
 
 export interface SequenceHitFxPayload {
   tileIndex: number;
@@ -134,6 +135,26 @@ const REACTOR_PALETTES: Record<ThemeId, ReactorPalette> = {
     wrong: '#ff6e9c',
     wrongRgb: '255, 110, 156',
     keyBadge: 'rgba(226, 214, 255, 0.82)',
+  },
+  disco: {
+    core: '#39faff', coreRgb: '57, 250, 255',
+    secondary: '#ff61cf', secondaryRgb: '255, 97, 207',
+    prism: '#ff388c', prismRgb: '255, 56, 140', gold: '#fff35b',
+    tileTop: '#281a73', tileMid: '#140936', tileBot: '#08051f',
+    tileLitTop: '#0d397b', tileLitBot: '#150c52',
+    bezelIdle: '#44deff98', ringTrack: '#ff43dc64',
+    numeral: '#fefaff', numeralLit: '#ffffff', keyBadge: '#dfe3ff',
+    wrong: '#ff6177', wrongRgb: '255, 97, 119',
+  },
+  bloom: {
+    core: '#ffabc1', coreRgb: '255, 171, 193',
+    secondary: '#78ffd0', secondaryRgb: '120, 255, 208',
+    prism: '#ff698c', prismRgb: '255, 105, 140', gold: '#ffe29a',
+    tileTop: '#14564b', tileMid: '#0b3435', tileBot: '#03191d',
+    tileLitTop: '#734153', tileLitBot: '#3f1633',
+    bezelIdle: '#ffe29a93', ringTrack: '#ffabd570',
+    numeral: '#fff7ec', numeralLit: '#ffffff', keyBadge: '#fff0d5',
+    wrong: '#ff5779', wrongRgb: '255, 87, 121',
   },
 };
 
@@ -369,7 +390,8 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       if (!ta || !lay || !cell) return;
       const perfect = payload.tier === 'perfect';
       const timed = payload.tier !== 'good';
-      const color = perfect ? pal.gold : timed ? '#52ffe0' : stepColor.hex;
+      const colors = pulseColors[propsRef.current.theme];
+      const color = perfect ? pal.gold : timed ? colors.great : stepColor.hex;
       ta.press = reduced ? 0 : perfect ? .95 : timed ? .7 : .4;
       ta.vel = 0;
       ta.flash = perfect ? 1 : timed ? .72 : .25;
@@ -379,7 +401,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
       if (reduced) return;
 
       if (timed) {
-        spawnBurst(cell.cx, cell.cy, color, perfect ? '#ff9235' : pal.core,
+        spawnBurst(cell.cx, cell.cy, color, perfect ? colors.sparks : pal.core,
           inPlay ? (perfect ? 34 : 19) : 8, cell.radius);
 
         // Light the adjacent seams without pointing out the next answer.
@@ -400,7 +422,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
           age: 0,
           angle: cell.isCenter ? -Math.PI / 2 : Math.atan2(cell.cy - lay.centerY, cell.cx - lay.centerX),
           color: payload.isWaveClear ? pal.core : color,
-          accent: payload.isWaveClear ? pal.prism : '#ff742d',
+          accent: payload.isWaveClear ? pal.prism : colors.sweep,
           clear: payload.isWaveClear,
         };
       }
@@ -646,7 +668,13 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
             pt.y += pt.vy * dt;
             pt.vx *= Math.pow(0.08, dt);
             pt.vy *= Math.pow(0.08, dt);
-            pt.vy += 45 * dt;
+            if (pt.kind === 'diamond' && p.theme !== 'reef') {
+              const fire = p.theme === 'ember';
+              pt.vy -= (fire ? 150 : 30) * dt;
+              pt.x += Math.sin(pt.rot + pt.age * (fire ? 15 : 7)) * 26 * dt;
+            } else {
+              pt.vy += 45 * dt;
+            }
             pt.rot += pt.vRot * dt;
           }
         }
@@ -733,7 +761,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
         ctx.arc(0, 0, ringR, 0, Math.PI * 2);
         ctx.stroke();
 
-        if (st.sweep && !reduced) drawDialSweep(ctx, ringR, st.sweep);
+        if (st.sweep && !reduced) drawDialSweep(ctx, ringR, st.sweep, p.theme);
 
         // Live contracting beat-radar ring (converges onto ringR right on beat 0!)
         if (!reduced) {
@@ -1101,7 +1129,7 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
             if (!ta.gradeLife || !ta.grade || ta.grade === 'good') continue;
             ctx.save();
             ctx.translate(cell.cx, cell.cy);
-            drawPulseImpact(ctx, cell.radius, ta.grade, 1 - ta.gradeLife / impactDuration[ta.grade], ta.flashColor);
+            drawPulseImpact(ctx, cell.radius, ta.grade, 1 - ta.gradeLife / impactDuration[ta.grade], ta.flashColor, p.theme);
             ctx.restore();
           }
 
@@ -1110,6 +1138,12 @@ export const SequenceArena = React.forwardRef<SequenceArenaHandle, SequenceArena
             const alpha = Math.pow(1 - t, 1.15);
             ctx.save();
             ctx.translate(pt.x, pt.y);
+            if (pt.kind === 'diamond' && p.theme !== 'reef') {
+              ctx.globalAlpha = alpha;
+              drawThemeMote(ctx, p.theme, pt.size * 1.24, pt.rot + pt.age * 10);
+              ctx.restore();
+              continue;
+            }
             // Stretch the moving highlights into velocity-aligned comet trails.
             if (pt.kind === 'spark') {
               ctx.globalAlpha = alpha * .76;

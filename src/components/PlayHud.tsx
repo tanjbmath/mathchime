@@ -1,6 +1,7 @@
 import React from 'react';
-import { Flame, MoonStar, Pause, Shuffle, Sparkles, Volume2, VolumeX, Waves } from 'lucide-react';
+import { Pause, Shuffle, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { countInLabel, getComboTier } from '../game/rules';
+import { themeIcons } from './themeIcons';
 import { getTheme } from '../game/themes';
 import {
   DEFAULT_THEME_ID,
@@ -75,7 +76,7 @@ export const PlayHud: React.FC<PlayHudProps> = ({
   const isAnswerWindow = phase === 'phrase' && currentBeat >= 4;
 
   const themeDef = getTheme(theme);
-  const ThemeIcon = theme === 'ember' ? Flame : theme === 'aurora' ? MoonStar : Waves;
+  const ThemeIcon = themeIcons[theme];
   const combo = getComboTier(stats.streak, theme);
   const displayTime = Math.max(0, Math.ceil(secondsLeft));
   const liveAnnouncement =

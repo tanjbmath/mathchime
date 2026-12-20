@@ -71,7 +71,7 @@ export type TrackId =
 export const RANDOM_TRACK_ID = 'random' as const;
 export type TrackSelection = TrackId | typeof RANDOM_TRACK_ID;
 
-export const THEME_IDS = ['reef', 'ember', 'aurora'] as const;
+export const THEME_IDS = ['reef', 'ember', 'aurora', 'disco', 'bloom'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 export const DEFAULT_THEME_ID: ThemeId = 'reef';
 
