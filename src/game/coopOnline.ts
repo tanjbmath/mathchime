@@ -18,6 +18,53 @@ export const cleanRoomCode = (value: string) => value.toUpperCase().replace(/[^A
 export const shortRoomId = (code: string) => 'tide-chime-cross-v1-' + code;
 const randomCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), x => chars[x & 31]).join('');
 
+function readRelays(value: unknown): RTCIceServer[] {
+  const servers = Array.isArray(value) ? (value.slice(0,16) as RTCIceServer[]) : [];
+  return servers.flatMap(server => {
+    const urls = Array.isArray(server?.urls) ? server.urls.slice(0,16) : [server?.urls];
+    const safe = urls.filter(url => typeof url === 'string' && url.length <= 512 && /^turns?:[^\s]+$/.test(url));
+    return safe.length && typeof server.username === 'string' && !!server.username && server.username.length <= 1024 &&
+      typeof server.credential === 'string' && !!server.credential && server.credential.length <= 1024
+      ? [{urls:safe,username:server.username,credential:server.credential}] : [];
+  });
+}
+
+// Metered documents this browser-safe key and welcome frame. No channel
+// subscriptions, writes, or game messages are sent to Metered.
+export function meteredIce(publicKey: string, signal: AbortSignal, Socket = WebSocket): Promise<RTCIceServer[]> {
+  return new Promise((resolve,reject) => {
+    if (!/^pk_live_[a-z0-9_-]{16,128}$/i.test(publicKey) || signal.aborted) {
+      reject(new Error('The connection relay is not available.'));return;
+    }
+    const url = new URL('wss://rms.metered.ca/v1');
+    url.searchParams.set('key',publicKey);
+    const socket = new Socket(url);
+    let done = false;
+    function finish(servers: RTCIceServer[] = []) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort',fail);
+      socket.close();
+      if (servers.length) resolve(servers);
+      else reject(new Error('The connection relay is unavailable. Try again.'));
+    }
+    const fail = () => finish();
+    const timer = setTimeout(fail,8_000);
+    socket.addEventListener('close',fail,{once:true});
+    socket.addEventListener('error',fail,{once:true});
+    signal.addEventListener('abort',fail,{once:true});
+    socket.addEventListener('message',e => {
+      try {
+        if (typeof e.data !== 'string' || e.data.length > 65_536) {fail();return;}
+        const msg = JSON.parse(e.data);
+        if (msg?.type === 'welcome') finish(readRelays(msg?.metadata?.iceServers));
+        else if (msg?.type === 'error') fail();
+      } catch {fail();}
+    });
+  });
+}
+
 export async function iceConfig(endpoint: string, signal: AbortSignal, fetcher = fetch): Promise<RTCConfiguration> {
   const iceServers: RTCIceServer[] = [{urls:'stun:stun.l.google.com:19302'}];
   if (endpoint) {
@@ -26,13 +73,7 @@ export async function iceConfig(endpoint: string, signal: AbortSignal, fetcher =
     const res = await fetcher(target, {signal,cache:'no-store',credentials:'omit',redirect:'error'});
     if (!res.ok) throw new Error('The connection relay is unavailable. Try again.');
     const data = await res.json() as {iceServers?: RTCIceServer[]};
-    const relays = (Array.isArray(data.iceServers) ? data.iceServers : []).flatMap(server => {
-      const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
-      const safe = urls.filter(url => typeof url === 'string' && /^turns?:[^\s]+$/.test(url));
-      return safe.length && typeof server.username === 'string' && !!server.username &&
-        typeof server.credential === 'string' && !!server.credential
-        ? [{urls:safe,username:server.username,credential:server.credential}] : [];
-    });
+    const relays = readRelays(data.iceServers);
     if (!relays.length) throw new Error('The connection relay returned no usable routes. Try again.');
     iceServers.push(...relays);
   }
@@ -105,6 +146,10 @@ export function makeOnlineRoom(host: boolean, joinCode: string, cb: Callback) {
       // Initialised only when someone chooses online co-op; nothing is requested during solo play.
       const endpoint = import.meta.env?.VITE_TIDE_TURN_URL || '';
       const config = await iceConfig(endpoint, controller.signal);
+      const meteredKey = import.meta.env?.VITE_TIDE_METERED_PUBLIC_KEY || '';
+      if (!endpoint && meteredKey) {
+        config.iceServers?.push(...await meteredIce(meteredKey,controller.signal));
+      }
       await import('../vendor/peerjs-1.5.5.min.js');
       if (closed) return;
       const Factory = (window as unknown as {Peer: PeerFactory}).Peer;

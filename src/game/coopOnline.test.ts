@@ -25,3 +25,24 @@ test('relay endpoint refuses insecure transport and malformed response', async (
   await assert.rejects(iceConfig('http://relay.example/',signal),/misconfigured/);
   await assert.rejects(iceConfig('https://relay.example/',signal,async()=>Response.json({iceServers:[{urls:'turn:relay.example:443'}]})),/no usable routes/);
 });
+
+test('Metered online mode reads the welcome TURN list and closes without transmitting', async () => {
+  const {meteredIce} = await import('./coopOnline');
+  let route = '';
+  let closed = false;
+  class Fake extends EventTarget {
+    constructor(url: URL) {
+      super();
+      route = url.origin + url.pathname;
+      queueMicrotask(() => this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({
+        type:'welcome',metadata:{iceServers:[{urls:['turns:relay.example:443'],username:'temp',credential:'test'}]},
+      })})));
+    }
+    close() { closed = true; }
+  }
+  const out = await meteredIce('pk_live_unittestpublickey',new AbortController().signal,Fake as unknown as typeof WebSocket);
+  assert.equal(route,'wss://rms.metered.ca/v1');
+  assert.equal(out.length,1);
+  assert.equal(closed,true);
+  await assert.rejects(meteredIce('sk_secret_not_browser_safe',new AbortController().signal,Fake as unknown as typeof WebSocket));
+});

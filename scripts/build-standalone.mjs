@@ -45,6 +45,7 @@ async function main() {
     },
     define: {
       'process.env.NODE_ENV': '"production"',
+      'import.meta.env.VITE_TIDE_METERED_PUBLIC_KEY': JSON.stringify(process.env.VITE_TIDE_METERED_PUBLIC_KEY || ''),
       'import.meta.env.VITE_TIDE_TURN_URL': JSON.stringify(process.env.VITE_TIDE_TURN_URL || ''),
       'import.meta.env.MODE': '"production"',
       'import.meta.env.PROD': 'true',
