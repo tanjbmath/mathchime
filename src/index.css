@@ -548,3 +548,21 @@
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* The four strips enter along their own diagonals, revealing the woven diamond. */
+#studio-intro.playing {
+  animation: studio-exit 240ms ease-in 1310ms forwards;
+}
+#studio-intro.playing .strand {
+  animation: studio-weave 470ms cubic-bezier(.18,.72,.24,1) backwards;
+}
+#studio-intro.playing g:nth-child(2) > .strand { animation-delay: 80ms; }
+#studio-intro.playing g:nth-child(3) > .strand { animation-delay: 160ms; }
+#studio-intro.playing g:nth-child(4) > .strand { animation-delay: 240ms; }
+@keyframes studio-weave {
+  from { clip-path: inset(0 100% 0 0) fill-box; }
+  to { clip-path: inset(0) fill-box; }
+}
+@keyframes studio-exit {
+  to { opacity: 0; }
+}

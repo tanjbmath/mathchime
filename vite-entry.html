@@ -19,8 +19,56 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <!-- Paint the studio mark before the game bundle has loaded. -->
+    <style>
+      #studio-intro {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        place-items: center;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: #181728;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      #studio-intro svg { width: clamp(154px, 53vmin, 278px); }
+    </style>
   </head>
   <body data-state="title">
+    <button type="button" id="studio-intro" aria-label="WEAVE by TJB. Skip intro">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="168 170 918 885" fill="#fff5de" aria-hidden="true">
+        <g transform="translate(627 455)">
+          <g transform="rotate(45)" fill="#ffbc25">
+            <path class="strand" d="M-254-125H-135V-49H-178Z M-39-125H254L178-49H-39Z"/>
+          </g>
+          <g transform="rotate(135)" fill="#91dfb1">
+            <path class="strand" d="M-254-125H-135V-49H-178Z M-39-125H254L178-49H-39Z"/>
+          </g>
+          <g transform="rotate(225)">
+            <path class="strand" d="M-254-125H-135V-49H-178Z M-39-125H254L178-49H-39Z"/>
+          </g>
+          <g transform="rotate(315)" fill="#a591ff">
+            <path class="strand" d="M-254-125H-135V-49H-178Z M-39-125H254L178-49H-39Z"/>
+          </g>
+        </g>
+        <g fill-rule="evenodd">
+          <g transform="translate(203.08 779) scale(1.12 1)">
+            <path d="M0 0H46L89 106L132 0H169L212 106L255 0H301L233 163H189L150.5 68L112 163H68Z"/>
+            <path d="M380 163L448 0H494L539 108L584 0H630L562 163H516L471 54L426 163ZM459 108H483L493 132H449Z"/>
+            <g transform="skewX(-22.65)">
+              <path d="M321 0h107v35H321ZM321 64h107v35H321ZM321 128h107v35H321Z"/>
+              <path d="M650 0h107v35H650ZM650 64h107v35H650ZM650 128h107v35H650Z"/>
+            </g>
+          </g>
+          <path fill="#ffbc25" d="M431 986H453C470 986 471 1004 463 1008C474 1014 472 1034 453 1034H431Z M441 995V1005H452Q464 1000 452 995Z M441 1014V1025H453C462 1025 462 1014 453 1014Z M510 986H522L532 1004L542 986H554L537 1014V1034H527V1014Z M630 986H668V995H654V1034H644V995H630Z M727 986H737V1018Q737 1035 721 1035Q706 1035 706 1018H716Q716 1026 722 1026Q727 1026 727 1018Z M784 986H806C823 986 824 1004 816 1008C827 1014 825 1034 806 1034H784Z M794 995V1005H805Q817 1000 805 995Z M794 1014V1025H806C815 1025 815 1014 806 1014Z"/>
+        </g>
+      </svg>
+    </button>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

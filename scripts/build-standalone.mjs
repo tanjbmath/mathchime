@@ -57,30 +57,15 @@ async function main() {
   if (!jsFile) throw new Error('esbuild produced no JS output.');
   const js = jsFile.text.replace(/<\/script>/gi, '<\\/script>');
 
-  const html = [
-    '<!doctype html>',
-    '<!-- Bundled PeerJS license\n' + fs.readFileSync(path.join(root, 'src/vendor/peerjs-LICENSE.txt'), 'utf8').trim() + '\n-->',
-    '<html lang="en">',
-    '<head>',
-    '<meta charset="UTF-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">',
-    '<meta name="theme-color" content="#051622">',
-    '<title>Tide Chime — Reef Rhythm Maths</title>',
-    '<meta name="description" content="A bioluminescent reef mental arithmetic rhythm game for children with five-beat phrases, level-matched tracks, and offline play.">',
-    '<style>',
-    css,
-    '</style>',
-    '</head>',
-    '<body data-state="title">',
-    '<div id="root"></div>',
-    '<script>window.__TIDE_CHIME_STANDALONE__=true;</script>',
-    '<script>',
-    js,
-    '</script>',
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
+  // Share the initial paint (including the inline studio logo) with the dev server.
+  const shell = fs.readFileSync(path.join(root, 'vite-entry.html'), 'utf8');
+  const entry = '<script type="module" src="/src/main.tsx"></script>';
+  if (!shell.includes(entry)) throw new Error('Missing game entry in vite-entry.html');
+  const license = fs.readFileSync(path.join(root, 'src/vendor/peerjs-LICENSE.txt'), 'utf8').trim();
+  const html = shell
+    .replace('<!doctype html>', () => `<!doctype html>\n<!-- Bundled PeerJS license\n${license}\n-->`)
+    .replace('</head>', () => `<style>\n${css}\n</style>\n</head>`)
+    .replace(entry, () => `<script>window.__TIDE_CHIME_STANDALONE__=true;</script>\n<script>\n${js}\n</script>`);
 
   fs.mkdirSync(publicDir, { recursive: true });
   // Pages serves this repository directly; do not put a redirect in its index.
