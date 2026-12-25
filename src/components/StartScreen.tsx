@@ -25,6 +25,11 @@ import {
   SEQUENCE_RULE_META,
   getShowcaseSequenceWave,
 } from '../game/sequence';
+import {
+  TRAIL_ORDER_META,
+  TRAIL_ROUND_SECONDS,
+  getShowcaseTrailData,
+} from '../game/trail';
 import { computeTotalPhrases, phraseDurationSec } from '../game/rules';
 import { generateQuestion } from '../game/questions';
 import { themeIcons } from './themeIcons';
@@ -42,6 +47,7 @@ import {
   GAME_MODES,
   RANDOM_TRACK_ID,
   SEQUENCE_RULES,
+  TRAIL_ORDERS,
   type CellCount,
   type GameMode,
   type GameSettings,
@@ -54,6 +60,7 @@ import {
 } from '../game/types';
 import { CrossNumberArena, type CrossNumberArenaHandle } from './CrossNumberArena';
 import { HoneycombArena, type HoneycombArenaHandle } from './HoneycombArena';
+import { OrderTrailArena, type OrderTrailArenaHandle } from './OrderTrailArena';
 import { SequenceArena, type SequenceArenaHandle } from './SequenceArena';
 import { RoboBee } from './RoboBee';
 import { useModeCarousel } from './useModeCarousel';
@@ -122,6 +129,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const hiveRef = useRef<HoneycombArenaHandle | null>(null);
   const crossShowcaseRef = useRef<CrossNumberArenaHandle | null>(null);
   const sequenceShowcaseRef = useRef<SequenceArenaHandle | null>(null);
+  const trailShowcaseRef = useRef<OrderTrailArenaHandle | null>(null);
   const prevThemeRef = useRef<ThemeId>(theme);
   const { track, slideStyle, prevMode, nextMode, events } = useModeCarousel(
     settings.mode, onSelectMode, reducedMotion
@@ -131,8 +139,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const ThemeIcon = themeIcons[theme];
   const isCross = settings.mode === 'cross';
   const isSequence = settings.mode === 'sequence';
+  const isTrail = settings.mode === 'trail';
   const isRhythm = settings.mode === 'rhythm';
   const activeModeMeta = MODE_META[settings.mode];
+  const activeTagline = isTrail
+    ? TRAIL_ORDER_META[settings.trailOrder].tagline
+    : activeModeMeta.tagline;
 
   useEffect(() => {
     if (prevThemeRef.current !== theme) {
@@ -140,6 +152,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
       hiveRef.current?.triggerThemePulse();
       crossShowcaseRef.current?.triggerThemePulse();
       sequenceShowcaseRef.current?.triggerThemePulse();
+      trailShowcaseRef.current?.triggerThemePulse();
     }
   }, [theme]);
 
@@ -150,6 +163,10 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const showcaseSequence = useMemo(
     () => getShowcaseSequenceWave(settings.sequenceRule),
     [settings.sequenceRule]
+  );
+  const showcaseTrail = useMemo(
+    () => getShowcaseTrailData(settings.trailOrder),
+    [settings.trailOrder]
   );
   const showcaseCrossLines = useMemo(
     () => [
@@ -182,9 +199,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     ? CROSS_ROUND_SECONDS
     : isSequence
       ? SEQUENCE_ROUND_SECONDS
-      : selectedTrack
-        ? Math.round(totalPhrases * phraseDurationSec(selectedTrack.defaultBpm))
-        : 60;
+      : isTrail
+        ? TRAIL_ROUND_SECONDS
+        : selectedTrack
+          ? Math.round(totalPhrases * phraseDurationSec(selectedTrack.defaultBpm))
+          : 60;
   const questionsLabel = selectedTrack
     ? `${totalPhrases} questions`
     : minPhrases === maxPhrases
@@ -232,7 +251,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
   const controls = (
     <section aria-label="Game setup" className="home-controls">
-      <div role="group" aria-label="Game mode" className="grid grid-cols-3">
+      <div role="group" aria-label="Game mode" className="grid grid-cols-2">
         {GAME_MODES.map((mode) => (
           <button
             key={mode}
@@ -240,14 +259,14 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             data-testid={`mode-tab-${mode}`}
             aria-pressed={mode === settings.mode}
             onClick={() => onSelectMode(mode)}
-            className="h-11 font-arcade font-bold text-xs sm:text-[13px]"
+            className="h-10 font-arcade font-bold text-xs sm:text-[13px]"
           >
             {MODE_META[mode].label}
           </button>
         ))}
       </div>
 
-      {/* Row 1: Operation (Beat Tap & Cross Link) OR Sequence Rule (Pulse Count) */}
+      {/* Row 1: Operation (Beat Tap & Cross Link) OR Sequence Rule (Pulse Count) OR Order (Order Trail) */}
       {isSequence ? (
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-semibold">Number rule</span>
@@ -269,6 +288,32 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                   className="text-xs sm:text-sm font-arcade"
                 >
                   {SEQUENCE_RULE_META[rule].short}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : isTrail ? (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-semibold">Order</span>
+          <div
+            role="group"
+            aria-label="Number order"
+            className="grid grid-cols-2"
+          >
+            {TRAIL_ORDERS.map((ord) => {
+              const active = settings.trailOrder === ord;
+              return (
+                <button
+                  key={ord}
+                  type="button"
+                  data-testid={`trail-order-btn-${ord}`}
+                  aria-label={`${TRAIL_ORDER_META[ord].label} order`}
+                  aria-pressed={active}
+                  onClick={() => onUpdateSettings({ trailOrder: ord })}
+                  className="text-xs sm:text-sm font-arcade"
+                >
+                  {TRAIL_ORDER_META[ord].short}
                 </button>
               );
             })}
@@ -328,7 +373,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           </div>
         </div>
 
-        {isCross ? (
+        {isCross || isTrail ? (
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-semibold">Board</span>
             <div
@@ -520,7 +565,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               ? `Best ${personalBest.score} · ${personalBest.correct} solved · Chain ${personalBest.bestStreak}`
               : isSequence
                 ? `Best ${personalBest.score} · ${personalBest.correct} hit · Streak ${personalBest.bestStreak}`
-                : `Best ${personalBest.score} · ${personalBest.accuracy}% · Streak ${personalBest.bestStreak}`}
+                : isTrail
+                  ? `Best ${personalBest.score} · ${personalBest.correct} tiles · Chain ${personalBest.bestStreak}`
+                  : `Best ${personalBest.score} · ${personalBest.accuracy}% · Streak ${personalBest.bestStreak}`}
           </span>
         ) : (
           <span data-testid="round-hint" className="truncate">
@@ -528,9 +575,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
               ? `e.g. ${showcaseCross.exampleText} · Solve all ${crossTargetCount}`
               : isSequence
                 ? `${SEQUENCE_RULE_META[settings.sequenceRule].sample} · Keys 1–7 or tap`
-                : settings.mathLevel === 'beginner' && settings.operation === 'add'
-                  ? `Sums to 20 · ${questionsLabel}`
-                  : questionsLabel}
+                : isTrail
+                  ? `${TRAIL_ORDER_META[settings.trailOrder].sample} · ${crossTargetCount} tiles per hive`
+                  : settings.mathLevel === 'beginner' && settings.operation === 'add'
+                    ? `Sums to 20 · ${questionsLabel}`
+                    : questionsLabel}
           </span>
         )}
 
@@ -649,6 +698,32 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                 className="w-full h-full"
               />
             </div>
+
+            {/* Slide 4: Order Trail (drag numbers in ascending/descending order across hive) */}
+            <div
+              aria-hidden={!isTrail}
+              inert={!isTrail}
+              data-testid="mode-slide-trail"
+              style={slideStyle('trail')}
+              className="absolute inset-0 flex items-center justify-center"
+            >
+              <OrderTrailArena
+                ref={trailShowcaseRef}
+                boardId={0}
+                size={10}
+                order={settings.trailOrder}
+                values={showcaseTrail.values}
+                lockedPath={emptySolved}
+                showcasePath={showcaseTrail.solutionPath}
+                streak={2}
+                theme={theme}
+                interactiveMode="showcase"
+                paused={!isTrail}
+                reducedMotion={reducedMotion}
+                getBeatPulse={getBeatPulse}
+                className="w-full h-full"
+              />
+            </div>
           </div>
 
           <Music className="home-note" aria-hidden="true" />
@@ -674,7 +749,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
           </button>
           <div aria-live="polite">
             <h1 className="font-arcade">{activeModeMeta.label}</h1>
-            <p data-testid="mode-tagline">{activeModeMeta.tagline}</p>
+            <p data-testid="mode-tagline">{activeTagline}</p>
             <div className="home-dots" role="tablist" aria-label="Game modes">
               {GAME_MODES.map((m) => (
                 <button

@@ -229,13 +229,16 @@ export function summarizeRound(
 
 export function settingsBestKey(
   settings: Pick<GameSettings, 'operation' | 'mathLevel' | 'cellCount'> &
-    Partial<Pick<GameSettings, 'mode' | 'crossSize' | 'sequenceRule'>>
+    Partial<Pick<GameSettings, 'mode' | 'crossSize' | 'sequenceRule' | 'trailOrder'>>
 ): string {
   if (settings.mode === 'cross') {
     return `cross:${settings.operation}:${settings.mathLevel}:${settings.crossSize ?? 19}`;
   }
   if (settings.mode === 'sequence') {
     return `seq:${settings.sequenceRule ?? 'count'}:${settings.mathLevel}`;
+  }
+  if (settings.mode === 'trail') {
+    return `trail:${settings.trailOrder ?? 'asc'}:${settings.mathLevel}:${settings.crossSize ?? 19}`;
   }
   return `${settings.operation}:${settings.mathLevel}:${settings.cellCount}`;
 }

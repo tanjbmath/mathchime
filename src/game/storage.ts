@@ -8,9 +8,11 @@ import {
   DEFAULT_SEQUENCE_RULE,
   DEFAULT_SETTINGS,
   DEFAULT_THEME_ID,
+  DEFAULT_TRAIL_ORDER,
   GAME_MODES,
   RANDOM_TRACK_ID,
   SEQUENCE_RULES,
+  TRAIL_ORDERS,
   type CellCount,
   type CrossBoardSize,
   type GameMode,
@@ -22,6 +24,7 @@ import {
   type SequenceRule,
   type StoredPreferences,
   type TrackId,
+  type TrailOrder,
 } from './types';
 
 const PREFS_KEY = 'tide-chime-prefs-v2';
@@ -101,6 +104,11 @@ export function sanitizeSettings(
   )
     ? (obj.sequenceRule as SequenceRule)
     : DEFAULT_SEQUENCE_RULE;
+  const trailOrder: TrailOrder = (TRAIL_ORDERS as readonly string[]).includes(
+    obj.trailOrder as string
+  )
+    ? (obj.trailOrder as TrailOrder)
+    : DEFAULT_TRAIL_ORDER;
 
   const allowExplicitTrack = options?.allowExplicitTrack !== false;
   const fallbackBpm = getDefaultTrackForLevel(mathLevel, mode).defaultBpm;
@@ -112,6 +120,7 @@ export function sanitizeSettings(
       cellCount,
       crossSize,
       sequenceRule,
+      trailOrder,
       trackId: RANDOM_TRACK_ID,
       bpm: fallbackBpm,
     };
@@ -127,6 +136,7 @@ export function sanitizeSettings(
       cellCount,
       crossSize,
       sequenceRule,
+      trailOrder,
       trackId: RANDOM_TRACK_ID,
       bpm: fallbackBpm,
     };
@@ -139,6 +149,7 @@ export function sanitizeSettings(
     cellCount,
     crossSize,
     sequenceRule,
+    trailOrder,
     trackId: matched.id,
     bpm: matched.defaultBpm,
   };
@@ -206,7 +217,14 @@ function previousScores(store: BestsStore): LeaderboardEntry[] {
   if (store.leaders) return store.leaders;
   return Object.entries(store.byConfig).map(([key, record]) => {
     const parts = key.split(':');
-    const mode = parts[0] === 'seq' ? 'sequence' : parts[0] === 'cross' ? 'cross' : 'rhythm';
+    const mode =
+      parts[0] === 'seq'
+        ? 'sequence'
+        : parts[0] === 'cross'
+          ? 'cross'
+          : parts[0] === 'trail'
+            ? 'trail'
+            : 'rhythm';
     return { ...record, mode, mathLevel: parts[mode === 'rhythm' ? 1 : 2] as MathLevel };
   });
 }
@@ -214,7 +232,7 @@ function previousScores(store: BestsStore): LeaderboardEntry[] {
 // Retain each mode's top ten independently so higher-scoring modes cannot
 // displace the others. The first ten of the sorted result are the overall top.
 function rankScores(entries: LeaderboardEntry[]): LeaderboardEntry[] {
-  const counts = { rhythm: 0, cross: 0, sequence: 0 };
+  const counts = { rhythm: 0, cross: 0, sequence: 0, trail: 0 };
   return entries
     .filter(entry => entry && GAME_MODES.includes(entry.mode) &&
       ['beginner', 'standard', 'challenge'].includes(entry.mathLevel) &&

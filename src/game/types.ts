@@ -66,7 +66,23 @@ export type TrackId =
   | 'hyper-count'
   | 'zenith-tick'
   | 'tachyon-hop'
-  | 'pulsar-core';
+  | 'pulsar-core'
+  // Order Trail (trail) tracks
+  | 'winding-tide'
+  | 'step-pebble'
+  | 'coral-ladder'
+  | 'ribbon-drift'
+  | 'amber-climb'
+  | 'trail-bounce'
+  | 'hex-cascade'
+  | 'spiral-step'
+  | 'creek-run'
+  | 'ridge-walk'
+  | 'apex-trace'
+  | 'serpent-dash'
+  | 'ladder-rush'
+  | 'crest-climb'
+  | 'summit-trail';
 
 export const RANDOM_TRACK_ID = 'random' as const;
 export type TrackSelection = TrackId | typeof RANDOM_TRACK_ID;
@@ -75,13 +91,17 @@ export const THEME_IDS = ['reef', 'ember', 'aurora', 'disco', 'bloom'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 export const DEFAULT_THEME_ID: ThemeId = 'reef';
 
-export const GAME_MODES = ['rhythm', 'cross', 'sequence'] as const;
+export const GAME_MODES = ['rhythm', 'cross', 'sequence', 'trail'] as const;
 export type GameMode = (typeof GAME_MODES)[number];
 export const DEFAULT_GAME_MODE: GameMode = 'rhythm';
 
 export const SEQUENCE_RULES = ['count', 'odd', 'even', 'prime'] as const;
 export type SequenceRule = (typeof SEQUENCE_RULES)[number];
 export const DEFAULT_SEQUENCE_RULE: SequenceRule = 'count';
+
+export const TRAIL_ORDERS = ['asc', 'desc'] as const;
+export type TrailOrder = (typeof TRAIL_ORDERS)[number];
+export const DEFAULT_TRAIL_ORDER: TrailOrder = 'asc';
 
 export const CROSS_BOARD_SIZES = [10, 19, 24] as const;
 export type CrossBoardSize = (typeof CROSS_BOARD_SIZES)[number];
@@ -99,6 +119,7 @@ export interface GameSettings {
   cellCount: CellCount;
   crossSize: CrossBoardSize;
   sequenceRule: SequenceRule;
+  trailOrder: TrailOrder;
   trackId: TrackSelection;
   bpm: number;
 }
@@ -281,6 +302,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cellCount: 5,
   crossSize: DEFAULT_CROSS_SIZE,
   sequenceRule: DEFAULT_SEQUENCE_RULE,
+  trailOrder: DEFAULT_TRAIL_ORDER,
   trackId: RANDOM_TRACK_ID,
   bpm: 70,
 };

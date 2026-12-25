@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CrossHud } from './components/CrossHud';
 import { CrossNumberArena, type CrossNumberArenaHandle } from './components/CrossNumberArena';
 import { HoneycombArena, type HoneycombArenaHandle } from './components/HoneycombArena';
+import { OrderTrailArena, type OrderTrailArenaHandle } from './components/OrderTrailArena';
+import { OrderTrailHud } from './components/OrderTrailHud';
 import { PauseModal, ResultsModal } from './components/Overlays';
 import { PlayHud } from './components/PlayHud';
 import { SequenceArena, type SequenceArenaHandle } from './components/SequenceArena';
@@ -33,6 +35,14 @@ import {
   evaluateSequenceBeatTiming,
   type SequenceWave,
 } from './game/sequence';
+import {
+  TRAIL_ROUND_SECONDS,
+  computeTrailStepPoints,
+  evaluateTrailStep,
+  findNextTrailCell,
+  generateTrailBoard,
+  type TrailBoard,
+} from './game/trail';
 import { canonicalQuestionKey, generateQuestion, operationSymbol } from './game/questions';
 import {
   BEATS_PER_PHRASE,
@@ -199,6 +209,13 @@ export default function App() {
   const [seqHintTile, setSeqHintTile] = useState<number | null>(null);
   const [seqTransitioning, setSeqTransitioning] = useState<boolean>(false);
 
+  // Order Trail mode UI state
+  const [trailBoard, setTrailBoard] = useState<TrailBoard | null>(null);
+  const [trailLockedPath, setTrailLockedPath] = useState<number[]>([]);
+  const [trailHintCell, setTrailHintCell] = useState<number | null>(null);
+  const [trailTransitioning, setTrailTransitioning] = useState<boolean>(false);
+  const [trailBoardsCleared, setTrailBoardsCleared] = useState<number>(0);
+
   const [activeTrackInfo, setActiveTrackInfo] = useState<{
     id: TrackId;
     name: string;
@@ -225,6 +242,7 @@ export default function App() {
   const playHiveRef = useRef<HoneycombArenaHandle | null>(null);
   const crossHiveRef = useRef<CrossNumberArenaHandle | null>(null);
   const seqHiveRef = useRef<SequenceArenaHandle | null>(null);
+  const trailHiveRef = useRef<OrderTrailArenaHandle | null>(null);
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
   const settingsRef = useRef<GameSettings>(settings);
@@ -301,6 +319,28 @@ export default function App() {
     transitioning: false,
   });
 
+  const trailRef = useRef<{
+    remainingSec: number;
+    endAudioSec: number;
+    board: TrailBoard | null;
+    lockedPath: number[];
+    boardNumber: number;
+    boardsCleared: number;
+    dealTimerId: number | null;
+    transitioning: boolean;
+    lastBoardSig: string | undefined;
+  }>({
+    remainingSec: TRAIL_ROUND_SECONDS,
+    endAudioSec: 0,
+    board: null,
+    lockedPath: [],
+    boardNumber: 1,
+    boardsCleared: 0,
+    dealTimerId: null,
+    transitioning: false,
+    lastBoardSig: undefined,
+  });
+
   const initialResolvedTrack = isRandomTrack(initialSettings.trackId)
     ? getDefaultTrackForLevel(initialSettings.mathLevel)
     : getTrack(initialSettings.trackId);
@@ -346,6 +386,7 @@ export default function App() {
       cellCount: initialSettings.cellCount,
       crossSize: initialSettings.crossSize,
       sequenceRule: initialSettings.sequenceRule,
+      trailOrder: initialSettings.trailOrder,
       trackId: initialResolvedTrack.id,
       bpm: initialResolvedTrack.defaultBpm,
     },
@@ -397,6 +438,7 @@ export default function App() {
     if (didMountThemeRef.current) {
       crossHiveRef.current?.triggerThemePulse();
       seqHiveRef.current?.triggerThemePulse();
+      trailHiveRef.current?.triggerThemePulse();
     } else {
       didMountThemeRef.current = true;
     }
@@ -424,14 +466,23 @@ export default function App() {
     }
   }, []);
 
+  const clearTrailDealTimer = useCallback(() => {
+    const tr = trailRef.current;
+    if (tr.dealTimerId !== null) {
+      window.clearTimeout(tr.dealTimerId);
+      tr.dealTimerId = null;
+    }
+  }, []);
+
   // Cleanup audio and pending timers on unmount
   useEffect(() => {
     return () => {
       clearCrossDealTimer();
       clearSeqDealTimer();
+      clearTrailDealTimer();
       audioRef.current?.stop();
     };
-  }, [clearCrossDealTimer, clearSeqDealTimer]);
+  }, [clearCrossDealTimer, clearSeqDealTimer, clearTrailDealTimer]);
 
   const updateSettings = useCallback((patch: Partial<GameSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -584,28 +635,59 @@ export default function App() {
     []
   );
 
+  const dealFreshTrailBoard = useCallback(
+    (boardNumber: number, activeSettings: ResolvedRoundSettings) => {
+      const tr = trailRef.current;
+      const nextBoard = generateTrailBoard({
+        id: boardNumber,
+        size: activeSettings.crossSize,
+        order: activeSettings.trailOrder,
+        mathLevel: activeSettings.mathLevel,
+        previousSignature: tr.lastBoardSig,
+      });
+      tr.board = nextBoard;
+      tr.lastBoardSig = nextBoard.values.join(',');
+      tr.boardNumber = boardNumber;
+      tr.lockedPath = [];
+      tr.transitioning = false;
+      setTrailBoard(nextBoard);
+      setTrailLockedPath([]);
+      setTrailHintCell(null);
+      setTrailTransitioning(false);
+      window.requestAnimationFrame(() => {
+        trailHiveRef.current?.triggerBoardDeal();
+      });
+    },
+    []
+  );
+
   const finishRound = useCallback(
     (reason: 'time' | 'no-moves' = 'time') => {
       const rd = roundRef.current;
       const audio = audioRef.current!;
       clearCrossDealTimer();
       clearSeqDealTimer();
+      clearTrailDealTimer();
       crossRef.current.pendingGameEnd = false;
       seqRef.current.transitioning = false;
+      trailRef.current.transitioning = false;
       setCrossTransitioning(false);
       setSeqTransitioning(false);
+      setTrailTransitioning(false);
       setCrossSelection([]);
       setCrossHintPath(null);
       setSeqHintTile(null);
+      setTrailHintCell(null);
       crossHiveRef.current?.clearSelection();
       audio.stop();
       audio.playFanfare();
 
       const isCross = rd.roundSettings.mode === 'cross';
       const isSequence = rd.roundSettings.mode === 'sequence';
+      const isTrail = rd.roundSettings.mode === 'trail';
       const prevBest = getPersonalBest(rd.roundSettings);
       const totalCount =
-        isCross || isSequence ? rd.stats.correct + rd.stats.wrong : rd.totalPhrases;
+        isCross || isSequence || isTrail ? rd.stats.correct + rd.stats.wrong : rd.totalPhrases;
       const computed = summarizeRound(rd.stats, totalCount, rd.roundSettings, prevBest);
       if (isCross) {
         computed.boardsCleared = crossRef.current.boardsCleared;
@@ -615,6 +697,8 @@ export default function App() {
         computed.sequencePerfect = seqRef.current.perfectCount;
         computed.sequenceWaves = seqRef.current.wavesCleared;
         computed.sequenceMaxNum = seqRef.current.maxNumberHit;
+      } else if (isTrail) {
+        computed.boardsCleared = trailRef.current.boardsCleared;
       }
       const { isNewConfigBest, modeRank } = recordRoundBest(rd.roundSettings, {
         score: computed.score,
@@ -633,7 +717,7 @@ export default function App() {
       setGameState('gameover');
       document.body.dataset.state = 'gameover';
     },
-    [clearCrossDealTimer, clearSeqDealTimer]
+    [clearCrossDealTimer, clearSeqDealTimer, clearTrailDealTimer]
   );
 
   const launchRound = useCallback(
@@ -660,6 +744,7 @@ export default function App() {
           cellCount: cur.cellCount,
           crossSize: cur.crossSize,
           sequenceRule: cur.sequenceRule,
+          trailOrder: cur.trailOrder,
           trackId: track.id,
           bpm: track.defaultBpm,
         };
@@ -673,7 +758,50 @@ export default function App() {
 
       clearCrossDealTimer();
       clearSeqDealTimer();
+      clearTrailDealTimer();
       setPreviewTrackId(null);
+
+      if (activeSettings.mode === 'trail') {
+        const tr = trailRef.current;
+        setActiveMode('trail');
+        if (!isResume) {
+          rd.stats = createInitialStats();
+          rd.roundSettings = activeSettings;
+          rd.bpm = activeSettings.bpm;
+          tr.boardsCleared = 0;
+          tr.remainingSec = readOptionalSecondsOverride() ?? TRAIL_ROUND_SECONDS;
+          setStats(rd.stats);
+          setTrailBoardsCleared(0);
+          setSummary(null);
+          dealFreshTrailBoard(1, activeSettings);
+        } else if (!tr.board) {
+          dealFreshTrailBoard(tr.boardNumber, activeSettings);
+        } else {
+          tr.transitioning = false;
+          setTrailTransitioning(false);
+        }
+
+        const timing = audio.startRound({
+          trackId: activeSettings.trackId,
+          bpm: activeSettings.bpm,
+          totalPhrases: 99999,
+          unlockAudio: options?.unlockAudio !== false,
+          skipCountIn: true,
+        });
+        rd.timing = timing;
+        rd.inCountIn = false;
+        tr.endAudioSec = audio.getNowSec() + tr.remainingSec;
+        rd.lastCeilSec = Math.ceil(tr.remainingSec);
+
+        setPhase('phrase');
+        setFeedback(null);
+        setSecondsLeft(rd.lastCeilSec);
+        setBeeMood(rd.stats.streak >= 6 ? 'super' : rd.stats.streak >= 3 ? 'streak' : 'idle');
+
+        document.body.dataset.state = 'playing';
+        setGameState('playing');
+        return;
+      }
 
       if (activeSettings.mode === 'sequence') {
         const sr = seqRef.current;
@@ -842,13 +970,23 @@ export default function App() {
       document.body.dataset.state = 'playing';
       setGameState('playing');
     },
-    [clearCrossDealTimer, clearSeqDealTimer, dealFreshCrossBoard, finishRound]
+    [clearCrossDealTimer, clearSeqDealTimer, clearTrailDealTimer, dealFreshCrossBoard, dealFreshTrailBoard, finishRound]
   );
 
   const pauseGame = useCallback(() => {
     if (gameStateRef.current !== 'playing') return;
     const rd = roundRef.current;
-    if (rd.roundSettings.mode === 'sequence') {
+    if (rd.roundSettings.mode === 'trail') {
+      const tr = trailRef.current;
+      tr.remainingSec = Math.max(0, tr.endAudioSec - audioRef.current!.getNowSec());
+      if (tr.remainingSec <= 0) {
+        finishRound('time');
+        return;
+      }
+      clearTrailDealTimer();
+      tr.transitioning = false;
+      setTrailTransitioning(false);
+    } else if (rd.roundSettings.mode === 'sequence') {
       const sr = seqRef.current;
       sr.remainingSec = Math.max(0, sr.endAudioSec - audioRef.current!.getNowSec());
       if (sr.remainingSec <= 0) {
@@ -884,7 +1022,7 @@ export default function App() {
     audioRef.current?.suspend();
     document.body.dataset.state = 'paused';
     setGameState('paused');
-  }, [clearCrossDealTimer, clearSeqDealTimer, finishRound]);
+  }, [clearCrossDealTimer, clearSeqDealTimer, clearTrailDealTimer, finishRound]);
 
   const resumeGame = useCallback(() => {
     if (gameStateRef.current !== 'paused') return;
@@ -894,13 +1032,18 @@ export default function App() {
   const returnToTitle = useCallback(() => {
     clearCrossDealTimer();
     clearSeqDealTimer();
+    clearTrailDealTimer();
     crossRef.current.pendingGameEnd = false;
     seqRef.current.transitioning = false;
+    trailRef.current.transitioning = false;
     setCrossTransitioning(false);
     setSeqTransitioning(false);
+    setTrailTransitioning(false);
     setCrossSelection([]);
     setCrossHintPath(null);
     setSeqHintTile(null);
+    setTrailHintCell(null);
+    setTrailLockedPath([]);
     crossHiveRef.current?.clearSelection();
     seqHiveRef.current?.resetChain();
     audioRef.current?.stop();
@@ -912,7 +1055,7 @@ export default function App() {
     playHiveRef.current?.resetChain();
     document.body.dataset.state = 'title';
     setGameState('title');
-  }, [clearCrossDealTimer, clearSeqDealTimer]);
+  }, [clearCrossDealTimer, clearSeqDealTimer, clearTrailDealTimer]);
 
   // Optional ?autostart=1 support for direct verification (no audio unlock before gesture)
   useEffect(() => {
@@ -947,6 +1090,23 @@ export default function App() {
     const tick = () => {
       if (gameStateRef.current !== 'playing') return;
       const rd = roundRef.current;
+
+      if (rd.roundSettings.mode === 'trail') {
+        const tr = trailRef.current;
+        const now = audio.getNowSec();
+        const rem = Math.max(0, tr.endAudioSec - now);
+        const ceilSec = Math.ceil(rem);
+        if (ceilSec !== rd.lastCeilSec) {
+          rd.lastCeilSec = ceilSec;
+          setSecondsLeft(ceilSec);
+        }
+        if (rem <= 0) {
+          finishRound('time');
+          return;
+        }
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
 
       if (rd.roundSettings.mode === 'sequence') {
         const sr = seqRef.current;
@@ -1552,6 +1712,145 @@ export default function App() {
     [clearSeqDealTimer]
   );
 
+  const handleTrailRequestHint = useCallback(() => {
+    if (gameStateRef.current !== 'playing') return;
+    const tr = trailRef.current;
+    if (!tr.board || tr.transitioning) return;
+    setTrailHintCell((prev) =>
+      prev !== null ? null : findNextTrailCell(tr.board!, tr.lockedPath)
+    );
+  }, []);
+
+  const handleTrailAttemptCell = useCallback(
+    (cellIndex: number, _source: 'drag' | 'tap' | 'key') => {
+      if (gameStateRef.current !== 'playing') return;
+      const rd = roundRef.current;
+      if (rd.roundSettings.mode !== 'trail') return;
+      const tr = trailRef.current;
+      const board = tr.board;
+      if (!board || tr.transitioning) return;
+
+      const audio = audioRef.current!;
+      audio.unlock();
+      const now = audio.getNowSec();
+      if (now >= tr.endAudioSec) return;
+
+      const res = evaluateTrailStep(board, tr.lockedPath, cellIndex);
+      if (res.status === 'ignore') return;
+
+      if (res.status === 'backtrack') {
+        const nextPath = tr.lockedPath.slice(0, -1);
+        tr.lockedPath = nextPath;
+        setTrailLockedPath(nextPath);
+        setTrailHintCell(null);
+        audio.playTrailStep(Math.max(0, nextPath.length - 1), board.size, board.order);
+        return;
+      }
+
+      if (res.status === 'wrong') {
+        audio.playWrongNote();
+        trailHiveRef.current?.triggerWrong(cellIndex, res.expectedCell);
+        const nextStats: RoundStats = {
+          ...rd.stats,
+          streak: 0,
+          wrong: rd.stats.wrong + 1,
+          totalAnswered: rd.stats.totalAnswered + 1,
+        };
+        rd.stats = nextStats;
+        setStats(nextStats);
+        rd.feedbackSeq++;
+        setFeedback({
+          id: rd.feedbackSeq,
+          kind: 'wrong',
+          text:
+            res.reason === 'start'
+              ? `Start at ${res.expectedValue}`
+              : `Find ${res.expectedValue} next`,
+          createdAt: now,
+        });
+        setBeeMood('oops');
+        return;
+      }
+
+      const prevStreak = rd.stats.streak;
+      const nextStreak = prevStreak + 1;
+      const stepIndex = tr.lockedPath.length;
+      const nextPath = [...tr.lockedPath, cellIndex];
+      const pts = computeTrailStepPoints({
+        streakBefore: prevStreak,
+        isBoardClear: res.isBoardClear,
+        boardSize: board.size,
+      });
+
+      tr.lockedPath = nextPath;
+      if (res.isBoardClear) {
+        tr.boardsCleared++;
+        setTrailBoardsCleared(tr.boardsCleared);
+      }
+
+      const nextStats: RoundStats = {
+        ...rd.stats,
+        score: rd.stats.score + pts.total,
+        streak: nextStreak,
+        bestStreak: Math.max(rd.stats.bestStreak, nextStreak),
+        correct: rd.stats.correct + 1,
+        totalAnswered: rd.stats.totalAnswered + 1,
+      };
+      rd.stats = nextStats;
+      setStats(nextStats);
+      setTrailLockedPath(nextPath);
+      setTrailHintCell(null);
+
+      audio.playTrailStep(stepIndex, board.size, board.order);
+      if (res.isBoardClear) {
+        audio.playTrailClear(tr.boardsCleared, board.order);
+      }
+      trailHiveRef.current?.triggerStep({
+        cellIndex,
+        stepIndex,
+        totalSteps: board.size,
+        points: pts.total,
+        streak: nextStreak,
+        isBoardClear: res.isBoardClear,
+        clearBonus: pts.clearBonus,
+      });
+
+      rd.feedbackSeq++;
+      setFeedback({
+        id: rd.feedbackSeq,
+        kind: 'correct',
+        text: res.isBoardClear
+          ? `Hive ${board.id} complete! +${pts.total}`
+          : `${res.expectedValue} · +${pts.total}`,
+        points: pts.total,
+        streak: nextStreak,
+        createdAt: now,
+      });
+      setBeeMood(
+        res.isBoardClear
+          ? 'celebrate'
+          : nextStreak >= 6
+            ? 'super'
+            : nextStreak >= 3
+              ? 'streak'
+              : 'happy'
+      );
+
+      if (res.isBoardClear) {
+        tr.transitioning = true;
+        setTrailTransitioning(true);
+        clearTrailDealTimer();
+        const nextBoardNumber = board.id + 1;
+        tr.dealTimerId = window.setTimeout(() => {
+          tr.dealTimerId = null;
+          if (gameStateRef.current !== 'playing') return;
+          dealFreshTrailBoard(nextBoardNumber, rd.roundSettings);
+        }, reducedMotionRef.current ? 180 : 480);
+      }
+    },
+    [clearTrailDealTimer, dealFreshTrailBoard]
+  );
+
   // Global keyboard bindings: 1–7 answer, arrows mode switch, H hint, Enter/Space start/replay, P/Esc pause, M mute, T theme
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1601,7 +1900,21 @@ export default function App() {
         }
       }
 
-      if (state === 'playing' && roundRef.current.roundSettings.mode === 'cross') {
+      if (state === 'playing' && roundRef.current.roundSettings.mode === 'trail') {
+        if ((key === 'h' || key === 'H') && !e.repeat) {
+          e.preventDefault();
+          handleTrailRequestHint();
+          return;
+        }
+        if (key === 'Backspace' && !e.repeat && trailRef.current.lockedPath.length > 0 && !trailRef.current.transitioning) {
+          e.preventDefault();
+          const nextPath = trailRef.current.lockedPath.slice(0, -1);
+          trailRef.current.lockedPath = nextPath;
+          setTrailLockedPath(nextPath);
+          setTrailHintCell(null);
+          return;
+        }
+      } else if (state === 'playing' && roundRef.current.roundSettings.mode === 'cross') {
         if ((key === 'h' || key === 'H') && !e.repeat) {
           e.preventDefault();
           handleCrossRequestHint();
@@ -1653,6 +1966,7 @@ export default function App() {
     handlePlayCellTap,
     handleSelectMode,
     handleSequenceTileTap,
+    handleTrailRequestHint,
     launchRound,
     pauseGame,
     resumeGame,
@@ -1804,6 +2118,72 @@ export default function App() {
           onDownloadOffline={handleDownloadOffline}
           downloadStatus={downloadStatus}
         />
+      ) : activeMode === 'trail' && trailBoard ? (
+        <main className="relative z-10 w-full h-[100dvh] flex flex-col justify-between overflow-hidden safe-pb">
+          <OrderTrailHud
+            order={trailBoard.order}
+            boardNumber={trailBoard.id}
+            boardsCleared={trailBoardsCleared}
+            connectedCount={trailLockedPath.length}
+            targetCount={trailBoard.size}
+            nextValue={
+              trailLockedPath.length < trailBoard.orderedValues.length
+                ? trailBoard.orderedValues[trailLockedPath.length]
+                : null
+            }
+            lastValue={
+              trailLockedPath.length > 0
+                ? trailBoard.values[trailLockedPath[trailLockedPath.length - 1]]
+                : null
+            }
+            stats={stats}
+            secondsLeft={secondsLeft}
+            beeMood={beeMood}
+            feedback={feedback}
+            hintActive={trailHintCell !== null}
+            onRequestHint={handleTrailRequestHint}
+            theme={theme}
+            onCycleTheme={cycleTheme}
+            muted={muted}
+            reducedMotion={reducedMotion}
+            onToggleMute={toggleMute}
+            onToggleReducedMotion={toggleReducedMotion}
+            onPause={pauseGame}
+          />
+
+          <div className="flex-1 min-h-0 w-full flex items-center justify-center px-2 sm:px-6 pb-1">
+            <div className="w-full max-w-[560px] h-full max-h-[600px] min-h-[280px] flex items-center justify-center">
+              <OrderTrailArena
+                ref={trailHiveRef}
+                boardId={trailBoard.id}
+                size={trailBoard.size}
+                order={trailBoard.order}
+                values={trailBoard.values}
+                lockedPath={trailLockedPath}
+                startCellIndex={findNextTrailCell(trailBoard, trailLockedPath)}
+                hintCellIndex={trailHintCell}
+                streak={stats.streak}
+                theme={theme}
+                disabled={gameState !== 'playing' || trailTransitioning}
+                paused={gameState === 'paused' || gameState === 'gameover'}
+                interactiveMode="play"
+                reducedMotion={reducedMotion}
+                getBeatPulse={getBeatPulse}
+                onAttemptCell={handleTrailAttemptCell}
+                className="w-full h-full"
+              />
+            </div>
+          </div>
+
+          <p className="w-full text-center text-[11px] sm:text-xs text-[var(--text-subtle)] pb-1 px-4 select-none">
+            <span className="hidden sm:inline">
+              Drag touching numbers in {trailBoard.order === 'asc' ? 'ascending' : 'descending'} order · H hint · Backspace undo · P pause
+            </span>
+            <span className="sm:hidden">
+              Drag numbers in {trailBoard.order === 'asc' ? 'ascending ↑' : 'descending ↓'} order
+            </span>
+          </p>
+        </main>
       ) : activeMode === 'sequence' && seqWave ? (
         <main className="relative z-10 w-full h-[100dvh] flex flex-col justify-between overflow-hidden safe-pb">
           <SequenceHud

@@ -3,6 +3,7 @@ import React from 'react';
 import { Home, Play, RotateCcw, Trophy } from 'lucide-react';
 import { operationLabel } from '../game/questions';
 import { SEQUENCE_RULE_META } from '../game/sequence';
+import { TRAIL_ORDER_META } from '../game/trail';
 import { getTrack } from '../game/tracks';
 import type { GameMode, RoundSummary, ThemeId } from '../game/types';
 import { MATH_LEVELS, MODE_META } from './homeOptions';
@@ -44,7 +45,9 @@ export const PauseModal: React.FC<PauseModalProps> = ({
               ? 'Take a breather — your board is waiting.'
               : mode === 'sequence'
                 ? 'Take a breather — your wave is waiting.'
-                : 'You’ll get a short count-in when you resume.'}
+                : mode === 'trail'
+                  ? 'Take a breather — your trail is waiting.'
+                  : 'You’ll get a short count-in when you resume.'}
           </p>
         </div>
 
@@ -94,6 +97,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
 }) => {
   const isCross = summary.settings.mode === 'cross';
   const isSequence = summary.settings.mode === 'sequence';
+  const isTrail = summary.settings.mode === 'trail';
   const track = getTrack(summary.settings.trackId);
   const levelLabel = MATH_LEVELS.find(level => level.id === summary.settings.mathLevel)?.label;
   const topHeadline = `${getTheme(theme).name} Master!`;
@@ -120,13 +124,21 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           : summary.correct > 0
             ? 'Nice Rhythm!'
             : 'Time’s Up'
-      : summary.accuracy >= 90
-        ? topHeadline
-        : summary.accuracy >= 70
-          ? 'Smooth Sailing!'
-          : summary.correct > 0
-            ? 'Nice Practice!'
-            : 'Round Complete';
+      : isTrail
+        ? (summary.boardsCleared ?? 0) >= 2 && summary.accuracy >= 85
+          ? topHeadline
+          : (summary.boardsCleared ?? 0) >= 1
+            ? 'Trail Complete!'
+            : summary.correct > 0
+              ? 'Nice Tracing!'
+              : 'Time’s Up'
+        : summary.accuracy >= 90
+          ? topHeadline
+          : summary.accuracy >= 70
+            ? 'Smooth Sailing!'
+            : summary.correct > 0
+              ? 'Nice Practice!'
+              : 'Round Complete';
 
   return (
     <div
@@ -139,7 +151,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
     >
       <div className="hive-plaque my-auto w-full max-w-[400px] rounded-2xl p-6 sm:p-7 flex flex-col items-center gap-5 text-center">
         <RoboBee
-          mood={endedNoMoves || hiveLit || summary.accuracy >= 70 ? 'celebrate' : 'happy'}
+          mood={endedNoMoves || hiveLit || (isTrail && (summary.boardsCleared ?? 0) > 0) || summary.accuracy >= 70 ? 'celebrate' : 'happy'}
           streak={summary.bestStreak}
           size={72}
           theme={theme}
@@ -168,7 +180,9 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
                 }${bonusText}`
               : isSequence
                 ? `Pulse Count · ${SEQUENCE_RULE_META[summary.settings.sequenceRule].label} · ${summary.sequenceWaves ?? 0} waves · ${track.name} · ${summary.settings.bpm} BPM`
-                : `${operationLabel(summary.settings.operation)} · ${summary.settings.cellCount} tiles · ${track.name} · ${summary.settings.bpm} BPM`}
+                : isTrail
+                  ? `Order Trail · ${TRAIL_ORDER_META[summary.settings.trailOrder].label} · ${summary.settings.crossSize} tiles · ${summary.boardsCleared ?? 0} ${summary.boardsCleared === 1 ? 'hive' : 'hives'}`
+                  : `${operationLabel(summary.settings.operation)} · ${summary.settings.cellCount} tiles · ${track.name} · ${summary.settings.bpm} BPM`}
           </p>
         </div>
 
@@ -219,13 +233,13 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           </div>
           <div className="flex flex-col items-center border-x border-[var(--border-divider-soft)]">
             <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-              {isCross ? 'Solved' : isSequence ? 'Perfects' : 'Correct'}
+              {isCross ? 'Solved' : isSequence ? 'Perfects' : isTrail ? 'Tiles' : 'Correct'}
             </span>
             <span
               data-testid="results-correct"
               className="font-arcade text-2xl font-black text-[var(--text-primary)] tabular-nums mt-0.5"
             >
-              {isCross
+              {isCross || isTrail
                 ? summary.correct
                 : isSequence
                   ? (summary.sequencePerfect ?? 0)
@@ -234,7 +248,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           </div>
           <div className="flex flex-col items-center">
             <span className="text-[11px] font-semibold text-[var(--text-muted)]">
-              {isCross ? 'Best chain' : 'Best streak'}
+              {isCross || isTrail ? 'Best chain' : 'Best streak'}
             </span>
             <span
               data-testid="results-streak"

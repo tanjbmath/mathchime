@@ -19,4 +19,8 @@ export const MODE_META: Record<GameMode, { label: string; tagline: string }> = {
     label: 'Pulse Count',
     tagline: 'Tap numbers in order on the beat',
   },
+  trail: {
+    label: 'Order Trail',
+    tagline: 'Drag touching numbers in order',
+  },
 };

@@ -51,8 +51,8 @@ test('top ten per mode survive larger scores in other modes and repeat rounds in
       }
     });
     const scores = getLeaderboard();
-    assert.equal(scores.length, 30);
-    assert.deepEqual(scores.slice(0, 10).map(r => r.score), [212,211,210,209,208,207,206,205,204,203]);
+    assert.equal(scores.length, 40);
+    assert.deepEqual(scores.slice(0, 10).map(r => r.score), [312,311,310,309,308,307,306,305,304,303]);
     for (const mode of GAME_MODES) assert.equal(scores.filter(r => r.mode === mode).length, 10);
   });
 });

@@ -12,10 +12,14 @@ export function useModeCarousel(mode: GameMode, select: (mode: GameMode) => void
   const prevMode = GAME_MODES[(index + GAME_MODES.length - 1) % GAME_MODES.length];
   const nextMode = GAME_MODES[(index + 1) % GAME_MODES.length];
 
-  // Keep all three canvases mounted. A rightward drag reveals the next mode
-  // from the left, including Beat Tap as the neighbour of Pulse Count.
+  // Keep all mode canvases mounted. A rightward drag reveals the next mode
+  // from the left, including Beat Tap as the neighbour of the last mode.
   const slideStyle = (slide: GameMode) => ({
     transform: `translateX(${slide === mode ? 0 : slide === nextMode ? -100 : 100}%)`,
+    visibility:
+      slide === mode || slide === prevMode || slide === nextMode
+        ? ('visible' as const)
+        : ('hidden' as const),
   });
 
   function settle(shift: number) {

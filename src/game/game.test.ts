@@ -449,8 +449,8 @@ test('random question generation avoids canonical repeats across a round and var
   assert.notDeepEqual(runA, runB, 'unseeded runs should generate fresh sequences');
 });
 
-test('sixty-one tracks include 16 classic shared tracks and 5 new tracks per difficulty in each mode', () => {
-  assert.equal(TRACKS.length, 61);
+test('seventy-six tracks include 16 classic shared tracks and 5 new tracks per difficulty in each mode', () => {
+  assert.equal(TRACKS.length, 76);
   assert.equal(new Set(TRACKS.map((track) => track.id)).size, TRACKS.length);
 
   const monsoon = TRACKS.find((track) => track.id === 'monsoon-lanterns');
@@ -574,8 +574,8 @@ test('sixty-one tracks include 16 classic shared tracks and 5 new tracks per dif
   }
 
   assert.ok(keyLabels.size >= 15, `expected >= 15 distinct keys, got ${keyLabels.size}`);
-  assert.equal(melodySignatures.size, 60, 'all 60 synthesized tracks must have distinct melodies');
-  assert.equal(bassSignatures.size, 60, 'all 60 synthesized tracks must have distinct basslines');
+  assert.equal(melodySignatures.size, 75, 'all 75 synthesized tracks must have distinct melodies');
+  assert.equal(bassSignatures.size, 75, 'all 75 synthesized tracks must have distinct basslines');
   assert.ok(drumSignatures.size >= 15, `expected >= 15 distinct drum patterns, got ${drumSignatures.size}`);
 });
 
@@ -1133,7 +1133,7 @@ test('a completed hive enters one ten-second bonus only when links remain', asyn
 });
 
 test('Pulse Count sequence rules generate exact counting, odd, even, and prime series', () => {
-  assert.deepEqual([...GAME_MODES], ['rhythm', 'cross', 'sequence']);
+  assert.deepEqual([...GAME_MODES], ['rhythm', 'cross', 'sequence', 'trail']);
   assert.deepEqual([...SEQUENCE_RULES], ['count', 'odd', 'even', 'prime']);
   assert.equal(DEFAULT_SETTINGS.sequenceRule, DEFAULT_SEQUENCE_RULE);
 

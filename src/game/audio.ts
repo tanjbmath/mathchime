@@ -1107,6 +1107,73 @@ export class BeatHiveAudioEngine {
     });
   }
 
+  /**
+   * Tactile step chime for Order Trail: rises smoothly up the scale in ascending mode
+   * and descends gracefully down the scale in descending mode.
+   */
+  public playTrailStep(stepIndex: number, totalSteps: number, order: 'asc' | 'desc'): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const span = Math.max(1, totalSteps - 1);
+    const t = Math.max(0, Math.min(1, stepIndex / span));
+    const idx = Math.round((order === 'asc' ? t : 1 - t) * (scale.length - 1));
+    const octave = order === 'asc' ? (t > 0.72 ? 12 : 0) : t < 0.28 ? 12 : 0;
+    const freq = midiToFreq(scale[idx] + octave);
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    if (this.delayNode) gain.connect(this.delayNode);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
+  /**
+   * Celebratory chord cascade when a full Order Trail hive is traced from start to finish.
+   */
+  public playTrailClear(boardsCleared: number, order: 'asc' | 'desc'): void {
+    if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const scale = this.track.scaleMidi;
+    const shift = Math.min(2, Math.max(0, boardsCleared - 1) % 3);
+    const baseNotes = [
+      scale[shift % scale.length],
+      scale[(shift + 2) % scale.length],
+      scale[(shift + 4) % scale.length],
+      scale[shift % scale.length] + 12,
+      scale[(shift + 2) % scale.length] + 12,
+    ];
+    const notes = order === 'desc' ? baseNotes.reverse() : baseNotes;
+    notes.forEach((midi, idx) => {
+      if (!this.ctx || !this.sfxGain) return;
+      const t = now + idx * 0.048;
+      const osc = this.ctx.createOscillator();
+      osc.type = idx === notes.length - 1 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(midiToFreq(midi), t);
+
+      const dur = idx === notes.length - 1 ? 0.54 : 0.28;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(idx === notes.length - 1 ? 0.19 : 0.16, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      if (this.delayNode) g.connect(this.delayNode);
+      osc.start(t);
+      osc.stop(t + dur + 0.02);
+    });
+  }
+
   public playFanfare(): void {
     if (!this.ctx || !this.sfxGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime + 0.04;
