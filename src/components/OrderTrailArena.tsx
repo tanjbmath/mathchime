@@ -1,6 +1,5 @@
 import React, {
   forwardRef,
-  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -18,19 +17,15 @@ import {
   type ThemeId,
   type TrailOrder,
 } from '../game/types';
-import { drawThemeMote, protectDigits } from './themeImpact';
+import { protectDigits } from './themeImpact';
+import {
+  addTrailHit, drawTrailComet, drawTrailHead, drawTrailHit, trailColor, trailDemoFrame,
+  type TrailHit, type TrailStep,
+} from './trailImpact';
 import { createTileGlass, drawHitFlare, showcaseGleam } from './tileGlass';
 
 export interface OrderTrailArenaHandle {
-  triggerStep: (opts: {
-    cellIndex: number;
-    stepIndex: number;
-    totalSteps: number;
-    points: number;
-    streak: number;
-    isBoardClear: boolean;
-    clearBonus?: number;
-  }) => void;
+  triggerStep: (opts: TrailStep) => void;
   triggerWrong: (cellIndex: number, expectedCellIndex: number | null) => void;
   triggerBoardDeal: () => void;
   triggerThemePulse: () => void;
@@ -56,45 +51,6 @@ interface OrderTrailArenaProps {
   className?: string;
 }
 
-interface TrailRingFx {
-  active: boolean;
-  x: number;
-  y: number;
-  startR: number;
-  endR: number;
-  age: number;
-  duration: number;
-  color: string;
-}
-
-interface TrailSpark {
-  active: boolean;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  age: number;
-  life: number;
-  size: number;
-  rot: number;
-  vrot: number;
-  color: string;
-}
-
-interface TrailPopup {
-  active: boolean;
-  x: number;
-  y: number;
-  age: number;
-  duration: number;
-  primary: string;
-  secondary: string;
-  color: string;
-  fontSize: number;
-  risePx: number;
-  isBanner: boolean;
-}
-
 const FONT_STACK =
   '"Avenir Next Rounded", "Avenir Next", "Nunito", "Trebuchet MS", "Segoe UI", ui-rounded, system-ui, sans-serif';
 
@@ -107,18 +63,6 @@ function tracePoly(ctx: CanvasRenderingContext2D, pts: HexPoint[], scale = 1, cx
     else ctx.lineTo(x, y);
   }
   ctx.closePath();
-}
-
-/** Smoothly shifts trail color from start to finish so direction feels unmistakable. */
-function trailStepColor(t: number, order: TrailOrder, lightness = 58): string {
-  const clamped = Math.max(0, Math.min(1, t));
-  // Ascending: cool ocean cyan (192°) → emerald (152°) → sunny gold (46°)
-  // Descending: warm amber-coral (28°) → rose-gold (345°) → ocean cyan (196°)
-  const hue =
-    order === 'asc'
-      ? 192 - clamped * 144
-      : (28 + (1 - clamped) * 0 + clamped * 168) % 360;
-  return `hsl(${hue.toFixed(1)} 90% ${lightness}%)`;
 }
 
 export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArenaProps>(
@@ -170,48 +114,8 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
       age: 0,
       duration: 0.6,
     });
-    const ringsRef = useRef<TrailRingFx[]>(
-      Array.from({ length: 16 }, () => ({
-        active: false,
-        x: 0,
-        y: 0,
-        startR: 0,
-        endR: 0,
-        age: 0,
-        duration: 0.45,
-        color: '#fff',
-      }))
-    );
-    const sparksRef = useRef<TrailSpark[]>(
-      Array.from({ length: 64 }, () => ({
-        active: false,
-        x: 0,
-        y: 0,
-        vx: 0,
-        vy: 0,
-        age: 0,
-        life: 0.5,
-        size: 4,
-        rot: 0,
-        vrot: 0,
-        color: '#fff',
-      }))
-    );
-    const popupsRef = useRef<TrailPopup[]>(
-      Array.from({ length: 8 }, () => ({
-        active: false,
-        x: 0,
-        y: 0,
-        age: 0,
-        duration: 0.8,
-        primary: '',
-        secondary: '',
-        color: '#fff',
-        fontSize: 18,
-        risePx: 28,
-        isBanner: false,
-      }))
-    );
+    const hitsRef = useRef<TrailHit[]>([]);
+    const demoRef = useRef({ elapsed: 0, step: -1 });
     const wakeRef = useRef<() => void>(() => {});
 
     useEffect(() => {
@@ -274,106 +178,43 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
       getBeatPulse,
     };
 
-    const spawnRing = useCallback((x: number, y: number, startR: number, endR: number, duration: number, color: string) => {
-      const pool = ringsRef.current;
-      const slot = pool.find((r) => !r.active) ?? pool[0];
-      slot.active = true;
-      slot.x = x;
-      slot.y = y;
-      slot.startR = startR;
-      slot.endR = endR;
-      slot.age = 0;
-      slot.duration = duration;
-      slot.color = color;
-    }, []);
+    // Hidden slides, paused games and reduced-motion boards sleep between changes.
+    // Restart the existing frame loop when the carousel or controls wake them.
+    useEffect(() => {
+      wakeRef.current();
+    }, [paused, reducedMotion, layout, focusedIndex, lockedPath, hintCellIndex, theme, order, values]);
 
-    const spawnBurst = useCallback((x: number, y: number, count: number, color: string, speed: number) => {
-      const pool = sparksRef.current;
-      let spawned = 0;
-      for (let i = 0; i < pool.length && spawned < count; i++) {
-        const s = pool[i];
-        if (s.active) continue;
-        const a = Math.random() * Math.PI * 2;
-        const v = speed * (0.45 + Math.random() * 0.75);
-        s.active = true;
-        s.x = x;
-        s.y = y;
-        s.vx = Math.cos(a) * v;
-        s.vy = Math.sin(a) * v;
-        s.age = 0;
-        s.life = 0.36 + Math.random() * 0.28;
-        s.size = 3.2 + Math.random() * 3.4;
-        s.rot = Math.random() * Math.PI * 2;
-        s.vrot = (Math.random() - 0.5) * 6;
-        s.color = color;
-        spawned++;
+    useEffect(() => {
+      if (reducedMotion) {
+        themeWaveRef.current.active = false;
+        dealProgressRef.current = 1;
       }
-    }, []);
+      if (interactiveMode === 'showcase') {
+        demoRef.current = { elapsed: 0, step: -1 };
+      }
+      hitsRef.current.length = 0;
+      flashRef.current.fill(0);
+      wrongRef.current.fill(0);
+      hintPulseRef.current.fill(0);
+      wakeRef.current();
+    }, [boardId, order, reducedMotion, interactiveMode]);
 
-    const spawnPopup = useCallback((opts: Omit<TrailPopup, 'active' | 'age'>) => {
-      const pool = popupsRef.current;
-      const slot = pool.find((p) => !p.active) ?? pool[0];
-      slot.active = true;
-      slot.age = 0;
-      slot.duration = opts.duration;
-      slot.x = opts.x;
-      slot.y = opts.y;
-      slot.primary = opts.primary;
-      slot.secondary = opts.secondary;
-      slot.color = opts.color;
-      slot.fontSize = opts.fontSize;
-      slot.risePx = opts.risePx;
-      slot.isBanner = opts.isBanner;
-    }, []);
+    // Backtracking or using Undo cancels awards on the withdrawn tiles.
+    useEffect(() => {
+      if (interactiveMode !== 'play') return;
+      const hits = hitsRef.current;
+      while (hits.length && hits[hits.length - 1].stepIndex >= lockedPath.length) {
+        flashRef.current[hits.pop()!.cellIndex] = 0;
+      }
+    }, [interactiveMode, lockedPath]);
 
     useImperativeHandle(
       ref,
       () => ({
-        triggerStep: ({ cellIndex, stepIndex, totalSteps, points, isBoardClear, clearBonus }) => {
-          const st = stateRef.current;
-          const cell = st.layout.cells[cellIndex];
-          if (!cell) return;
-          flashRef.current[cellIndex] = 1;
-          const t = totalSteps > 1 ? stepIndex / (totalSteps - 1) : 1;
-          const col = trailStepColor(t, st.order, 66);
-
-          if (!st.reducedMotion) {
-            spawnRing(
-              cell.cx,
-              cell.cy,
-              cell.radius * 0.42,
-              cell.radius * (isBoardClear ? 2.4 : 1.38),
-              isBoardClear ? 0.65 : 0.38,
-              col
-            );
-            spawnBurst(cell.cx, cell.cy, isBoardClear ? 26 : 8, col, isBoardClear ? 210 : 120);
-          }
-
-          if (isBoardClear) {
-            spawnPopup({
-              x: st.layout.centerX,
-              y: st.layout.centerY - st.layout.hexRadius * 0.12,
-              duration: 1.05,
-              primary: 'HIVE COMPLETE!',
-              secondary: clearBonus ? `+${clearBonus} CLEAR BONUS` : `+${points}`,
-              color: getTheme(st.theme).arena.tier0PopupColor,
-              fontSize: Math.round(Math.max(22, Math.min(32, st.layout.width * 0.068))),
-              risePx: 22,
-              isBanner: true,
-            });
-          } else if (points > 0) {
-            spawnPopup({
-              x: cell.cx,
-              y: cell.cy - cell.radius * 0.5,
-              duration: 0.58,
-              primary: `+${points}`,
-              secondary: '',
-              color: col,
-              fontSize: Math.round(Math.max(15, cell.radius * 0.38)),
-              risePx: 22,
-              isBanner: false,
-            });
-          }
+        triggerStep: (step) => {
+          if (!stateRef.current.layout.cells[step.cellIndex]) return;
+          flashRef.current[step.cellIndex] = 1;
+          addTrailHit(hitsRef.current, step);
           wakeRef.current();
         },
         triggerWrong: (cellIndex, expectedCellIndex) => {
@@ -396,7 +237,7 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           wakeRef.current();
         },
       }),
-      [spawnBurst, spawnPopup, spawnRing]
+      []
     );
 
     const hitTestCell = (localX: number, localY: number, radiusFactor: number): number | null => {
@@ -534,7 +375,7 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
         const ar = th.arena;
         const ans = ar.answer;
         const combo = getComboTier(st.streak, st.theme);
-        const beat = st.reducedMotion ? 0 : st.getBeatPulse();
+        const beat = st.reducedMotion || st.paused ? 0 : st.getBeatPulse();
         const reduced = st.reducedMotion;
         const glass = createTileGlass(ctx);
 
@@ -542,31 +383,53 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           dealProgressRef.current = Math.min(1, dealProgressRef.current + dt * 3.1);
         }
 
-        // Determine active path (showcase auto-sweeps across the hive)
-        let activePath: readonly number[] = st.lockedPath;
-        let showDemoCount = activePath.length;
-        if (st.interactiveMode === 'showcase' && st.showcasePath && st.showcasePath.length > 0) {
-          activePath = st.showcasePath;
-          const total = st.showcasePath.length;
-          if (reduced) {
-            showDemoCount = Math.min(total, 6);
-          } else {
-            const cycle = (animTime * 0.34) % 1;
-            if (cycle < 0.72) {
-              showDemoCount = Math.max(1, Math.min(total, Math.floor((cycle / 0.72) * (total + 0.5))));
-            } else {
-              showDemoCount = total;
-            }
+        const hits = hitsRef.current;
+        if (!st.paused) {
+          for (let i = hits.length - 1; i >= 0; i--) {
+            hits[i].age += dt;
+            if (hits[i].age >= hits[i].duration) hits.splice(i, 1);
           }
-          activePath = st.showcasePath.slice(0, showDemoCount);
         }
 
+        // The preview drives the same impact renderer as real inputs, without
+        // calling any game, audio or score handlers.
+        let activePath = st.lockedPath;
+        let demoTravel = 0;
+        const demoPath = st.interactiveMode === 'showcase' ? st.showcasePath : undefined;
+        if (demoPath?.length) {
+          if (reduced) {
+            activePath = demoPath.slice(0, 6);
+          } else {
+            const demo = demoRef.current;
+            if (!st.paused) demo.elapsed += dt;
+            const { step, travel } = trailDemoFrame(demo.elapsed, demoPath.length);
+            activePath = demoPath.slice(0, step + 1);
+            demoTravel = travel;
+            if (demo.step !== step && !st.paused) {
+              demo.step = step;
+              const cellIndex = demoPath[step];
+              flashRef.current[cellIndex] = 1;
+              addTrailHit(hits, {
+                cellIndex, stepIndex: step, totalSteps: demoPath.length, points: 0,
+                streak: step + 1, isBoardClear: step === demoPath.length - 1,
+              });
+            }
+          }
+        }
+        const latest = hits[hits.length - 1];
+        const clear = latest?.isBoardClear && !reduced ? latest : null;
+        const stepColor = (t: number, lightness: number) => trailColor(st.theme, st.order, t, lightness);
         const pathPosMap = new Map<number, number>();
         for (let i = 0; i < activePath.length; i++) {
           pathPosMap.set(activePath[i], i);
         }
 
-        // 1. Subtle outer dormant ring frame for grounded honeycomb chassis
+        // Light up the empty honeycomb around each landing. Travel is measured
+        // in hex radii so the wave crosses the frame on all three board sizes.
+        const source = latest && lay.cells[latest.cellIndex];
+        const wave = latest ? latest.age / latest.duration : 0;
+        const rimColor = latest && stepColor(latest.stepIndex / (latest.totalSteps - 1), 68);
+        ctx.save();
         for (const d of lay.dormant) {
           tracePoly(ctx, d.vertices, 0.94, d.cx, d.cy);
           ctx.fillStyle = d.ring === 1 ? ar.dormantRing1Fill : ar.dormantRing2Fill;
@@ -574,9 +437,28 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           ctx.lineWidth = 1;
           ctx.strokeStyle = d.ring === 1 ? ar.dormantRing1Stroke : ar.dormantRing2Stroke;
           ctx.stroke();
+          if (source && !reduced) {
+            const distance = Math.hypot(d.cx - source.cx, d.cy - source.cy) / lay.hexRadius;
+            const front = wave * (latest.powered ? 9 : 5);
+            const strength = Math.max(0, 1 - Math.abs(distance - front) / 1.8) * (1 - wave);
+            if (strength > 0) {
+              ctx.globalAlpha = strength * .32;
+              ctx.fillStyle = rimColor;
+              ctx.fill();
+              ctx.globalAlpha = strength;
+              ctx.strokeStyle = rimColor;
+              ctx.lineWidth = 2.3;
+              ctx.stroke();
+              tracePoly(ctx, d.vertices, .48 + strength * .32, d.cx, d.cy);
+              ctx.lineWidth = 1;
+              ctx.stroke();
+              ctx.globalAlpha = 1;
+            }
+          }
         }
+        ctx.restore();
 
-        // 2. Render each hex tile
+        // Render each hex tile
         const totalSteps = Math.max(1, st.values.length);
         const startIdx =
           st.interactiveMode === 'showcase' && st.showcasePath
@@ -607,7 +489,12 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
               ? Math.sin(wrongRef.current[i] * Math.PI * 6) * 4.5 * wrongRef.current[i]
               : 0;
           const beatScale = isLit && isHead ? 1 + beat * 0.035 : 1;
-          const tileScale = dealScale * beatScale;
+          const pop = reduced ? 0 : flashRef.current[i];
+          // A pulse runs back down the finished path as the clear wave opens.
+          const lag = clear && pathPos !== undefined
+            ? clear.age / clear.duration - .55 * (1 - pathPos / (totalSteps - 1)) : 0;
+          const cascade = lag > 0 && lag < .45 ? Math.sin(lag * Math.PI / .45) : 0;
+          const tileScale = dealScale * beatScale * (1 + .1 * Math.sin(pop * Math.PI) * pop + .095 * cascade);
 
           const cx = cell.cx + wrongShake;
           const cy = cell.cy;
@@ -621,7 +508,7 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           }
 
           // Bevel body
-          const verts = cell.vertices.map((p) => ({ x: p.x + wrongShake, y: p.y }));
+          const verts = wrongShake ? cell.vertices.map((p) => ({ x: p.x + wrongShake, y: p.y })) : cell.vertices;
           tracePoly(ctx, verts, 0.96, cx, cy);
           const bevelGrad = ctx.createLinearGradient(cx, cy - cell.radius, cx, cy + cell.radius);
           if (wrongRef.current[i] > 0.08) {
@@ -630,9 +517,9 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
             bevelGrad.addColorStop(1, ans.wrong.bevelBot);
           } else if (isLit) {
             const t = totalSteps > 1 ? pathPos / (totalSteps - 1) : 1;
-            bevelGrad.addColorStop(0, trailStepColor(t, st.order, 74));
-            bevelGrad.addColorStop(0.55, trailStepColor(t, st.order, 52));
-            bevelGrad.addColorStop(1, trailStepColor(t, st.order, 26));
+            bevelGrad.addColorStop(0, stepColor(t, 74));
+            bevelGrad.addColorStop(0.55, stepColor(t, 52));
+            bevelGrad.addColorStop(1, stepColor(t, 26));
           } else {
             bevelGrad.addColorStop(0, ans.base.bevelTop);
             bevelGrad.addColorStop(0.55, ans.base.bevelMid);
@@ -650,9 +537,9 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
             faceGrad.addColorStop(1, ans.wrong.faceBot);
           } else if (isLit) {
             const t = totalSteps > 1 ? pathPos / (totalSteps - 1) : 1;
-            faceGrad.addColorStop(0, trailStepColor(t, st.order, 48));
-            faceGrad.addColorStop(0.52, trailStepColor(t, st.order, 35));
-            faceGrad.addColorStop(1, trailStepColor(t, st.order, 23));
+            faceGrad.addColorStop(0, stepColor(t, 48));
+            faceGrad.addColorStop(0.52, stepColor(t, 35));
+            faceGrad.addColorStop(1, stepColor(t, 23));
           } else {
             faceGrad.addColorStop(0, ans.base.faceTop);
             faceGrad.addColorStop(0.55, ans.base.faceMid);
@@ -675,11 +562,11 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
             ctx.lineWidth = 2.6;
           } else if (isLit) {
             const t = totalSteps > 1 ? pathPos / (totalSteps - 1) : 1;
-            ctx.strokeStyle = isHead ? '#ffffff' : trailStepColor(t, st.order, 78);
-            ctx.lineWidth = isHead ? 2.8 : 2;
+            ctx.strokeStyle = isHead || cascade > .2 ? '#ffffff' : stepColor(t, 78);
+            ctx.lineWidth = isHead ? 2.8 : 2 + cascade * 3;
           } else if (isStartHint || isHintTarget || hintPulseRef.current[i] > 0.05) {
             const pulse = reduced ? 1 : 0.55 + 0.45 * Math.sin(animTime * 6.4);
-            ctx.strokeStyle = isStartHint ? trailStepColor(0, st.order, 74) : ans.revealRing;
+            ctx.strokeStyle = isStartHint ? stepColor(0, 74) : ans.revealRing;
             ctx.lineWidth = 2.4 + pulse * 1.4;
           } else if (isFocused) {
             ctx.strokeStyle = ans.focusRing;
@@ -705,7 +592,7 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           ctx.restore();
         }
 
-        // 3. Flowing glowing trail ribbon connecting locked tiles in order
+        // Connect locked tiles in order.
         if (activePath.length >= 2) {
           ctx.save();
           ctx.lineCap = 'round';
@@ -718,11 +605,11 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
             const t0 = totalSteps > 1 ? k / (totalSteps - 1) : 0;
             const t1 = totalSteps > 1 ? (k + 1) / (totalSteps - 1) : 1;
             const segGrad = ctx.createLinearGradient(a.cx, a.cy, b.cx, b.cy);
-            segGrad.addColorStop(0, trailStepColor(t0, st.order, 72));
-            segGrad.addColorStop(1, trailStepColor(t1, st.order, 72));
+            segGrad.addColorStop(0, stepColor(t0, 72));
+            segGrad.addColorStop(1, stepColor(t1, 72));
 
             // Soft outer halo
-            ctx.globalAlpha = 0.28 + beat * 0.14;
+            ctx.globalAlpha = 0.38 + beat * 0.2;
             ctx.strokeStyle = segGrad;
             ctx.lineWidth = Math.max(10, lay.hexRadius * 0.34);
             ctx.beginPath();
@@ -731,7 +618,7 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
             ctx.stroke();
 
             // Crisp luminous core rail
-            ctx.globalAlpha = 0.85;
+            ctx.globalAlpha = 1;
             ctx.strokeStyle = segGrad;
             ctx.lineWidth = Math.max(4, lay.hexRadius * 0.13);
             ctx.beginPath();
@@ -739,30 +626,37 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
             ctx.lineTo(b.cx, b.cy);
             ctx.stroke();
 
-            // Tiny directional chevron flowing along the segment
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = Math.max(1.5, lay.hexRadius * .044);
+            ctx.stroke();
+
+            // Directional lights travel along the connected rail.
             const prog = reduced ? 0.5 : (animTime * 1.15 - k * 0.18) % 1;
-            const u = prog < 0 ? prog + 1 : prog;
+            const u = .28 + .44 * (prog < 0 ? prog + 1 : prog);
             const px = a.cx + (b.cx - a.cx) * u;
             const py = a.cy + (b.cy - a.cy) * u;
             const ang = Math.atan2(b.cy - a.cy, b.cx - a.cx);
-            const chev = Math.max(4, lay.hexRadius * 0.12);
+            const chev = Math.max(4, lay.hexRadius * 0.15);
             ctx.save();
             ctx.translate(px, py);
             ctx.rotate(ang);
-            ctx.globalAlpha = 0.92;
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 2;
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = '#072544';
+            ctx.lineWidth = 4;
             ctx.beginPath();
             ctx.moveTo(-chev * 0.7, -chev * 0.75);
             ctx.lineTo(chev * 0.55, 0);
             ctx.lineTo(-chev * 0.7, chev * 0.75);
+            ctx.stroke();
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 2;
             ctx.stroke();
             ctx.restore();
           }
           ctx.restore();
         }
 
-        // 4. Optional soft hint guide beam from current head to next valid tile
+        // Optional hint beam from the head to the next valid tile.
         if (st.interactiveMode === 'play' && st.hintCellIndex !== null && headIdx !== null) {
           const fromCell = lay.cells[headIdx];
           const toCell = lay.cells[st.hintCellIndex];
@@ -781,39 +675,49 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           }
         }
 
-        // 5. Live rubber-band preview line from head tile to active pointer while dragging
+        const head = headIdx === null ? null : lay.cells[headIdx];
+        const headColor = stepColor(Math.max(0, activePath.length - 1) / (totalSteps - 1), 75);
         const drag = dragRef.current;
-        if (st.interactiveMode === 'play' && drag.active && drag.pos && headIdx !== null) {
-          const head = lay.cells[headIdx];
-          if (head) {
-            const t = totalSteps > 1 ? (activePath.length - 1) / (totalSteps - 1) : 1;
-            ctx.save();
-            ctx.globalAlpha = 0.58;
-            ctx.strokeStyle = trailStepColor(t, st.order, 78);
-            ctx.lineWidth = Math.max(4, lay.hexRadius * 0.11);
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(head.cx, head.cy);
-            ctx.lineTo(drag.pos.x, drag.pos.y);
-            ctx.stroke();
-            ctx.restore();
-          }
+        if (head && drag.active && drag.pos && !demoPath && !clear) {
+          drawTrailComet(ctx, head, drag.pos.x, drag.pos.y, headColor);
         }
 
-        // 6. Start beacon ring when board hasn't started yet
+        // Start beacon before the first move.
         if (activePath.length === 0 && startIdx !== null && lay.cells[startIdx]) {
           const sc = lay.cells[startIdx];
           const pulse = reduced ? 0.5 : (animTime * 1.15) % 1;
           ctx.save();
-          tracePoly(ctx, sc.vertices, 0.96 + pulse * 0.16, sc.cx, sc.cy);
+          tracePoly(ctx, sc.vertices, 0.96 + pulse * .37, sc.cx, sc.cy);
           ctx.globalAlpha = (1 - pulse) * 0.72;
-          ctx.strokeStyle = trailStepColor(0, st.order, 76);
-          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = stepColor(0, 76);
+          ctx.lineWidth = 3.2;
+          ctx.stroke();
+          tracePoly(ctx, sc.vertices, 0.79, sc.cx, sc.cy);
+          ctx.setLineDash([sc.radius * .52, sc.radius * .27]);
+          ctx.lineDashOffset = reduced ? 0 : -animTime * sc.radius * 1.5;
+          ctx.globalAlpha = .9;
+          ctx.lineWidth = 2;
           ctx.stroke();
           ctx.restore();
         }
 
-        // 7. Bold crisp tile numerals above trail rails so numbers always stay ultra-readable
+        // Keep bursts off every digit, including unsolved neighbours.
+        if (!reduced && hits.length) {
+          ctx.save();
+          protectDigits(ctx, lay, lay.cells);
+          for (const hit of hits) drawTrailHit(ctx, lay, hit, st.theme);
+          ctx.restore();
+        }
+        if (!reduced) {
+          if (head) drawTrailHead(ctx, head, animTime, headColor);
+          const next = demoPath && lay.cells[demoPath[activePath.length]];
+          if (head && next && demoTravel > 0) {
+            drawTrailComet(ctx, head, head.cx + (next.cx - head.cx) * demoTravel,
+              head.cy + (next.cy - head.cy) * demoTravel, headColor);
+          }
+        }
+
+        // Keep every number above the rails and particles.
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
@@ -836,6 +740,16 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           const cy = cell.cy;
 
           ctx.save();
+          if (isLit) {
+            const rx = cell.radius * (digits >= 3 ? .64 : digits === 2 ? .56 : .45);
+            ctx.beginPath();
+            ctx.ellipse(cx, cy, rx, cell.radius * .46, 0, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(4, 13, 38, .84)';
+            ctx.fill();
+            ctx.strokeStyle = headIdx === i ? '#fff' : 'rgba(255,255,255,.5)';
+            ctx.lineWidth = headIdx === i ? 2 : 1;
+            ctx.stroke();
+          }
           ctx.font = `900 ${fontSize}px ${FONT_STACK}`;
           ctx.lineWidth = Math.max(3.6, fontSize * 0.18);
           ctx.strokeStyle =
@@ -848,7 +762,7 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           ctx.fillStyle = '#ffffff';
           ctx.fillText(text, cx, cy + 1);
 
-          // Tiny "START" pill dot indicator on the first tile before dragging starts
+          // Mark the starting tile even in reduced motion.
           if (isStartHint) {
             ctx.font = `800 ${Math.max(8, Math.round(cell.radius * 0.22))}px ${FONT_STACK}`;
             ctx.lineWidth = 2.6;
@@ -856,14 +770,14 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
             const badgeY = cy + cell.radius * 0.56;
             const badgeText = st.order === 'asc' ? 'MIN ↑' : 'MAX ↓';
             ctx.strokeText(badgeText, cx, badgeY);
-            ctx.fillStyle = trailStepColor(0, st.order, 82);
+            ctx.fillStyle = stepColor(0, 82);
             ctx.fillText(badgeText, cx, badgeY);
           }
           ctx.restore();
         }
 
-        // 8. Theme switch pulse wave
-        let hasFx = false;
+        // Theme switch pulse wave
+        let hasFx = hits.length > 0;
         if (themeWaveRef.current.active) {
           hasFx = true;
           if (!st.paused) themeWaveRef.current.age += dt;
@@ -888,108 +802,41 @@ export const OrderTrailArena = forwardRef<OrderTrailArenaHandle, OrderTrailArena
           }
         }
 
-        // 9. Expanding step/clear rings
-        for (const r of ringsRef.current) {
-          if (!r.active) continue;
-          hasFx = true;
-          if (!st.paused) r.age += dt;
-          const p = r.age / r.duration;
-          if (p >= 1) {
-            r.active = false;
-            continue;
-          }
-          const ease = 1 - Math.pow(1 - p, 2.5);
+        // Show only the newest award. Keep the centre free for the next deal.
+        if (latest && latest.points > 0) {
+          const cell = lay.cells[latest.cellIndex];
+          const p = latest.age / latest.duration;
+          const banner = latest.isBoardClear;
+          const fontSize = banner ? Math.min(32, lay.width * .068) : Math.max(13, cell.radius * .37);
+          const y = banner ? lay.centerY : Math.max(fontSize, cell.cy - cell.radius * (.77 + (reduced ? 0 : p * .28)));
+          const accent = latest.powered ? '#fff292' : headColor;
           ctx.save();
-          ctx.globalAlpha = (1 - p) * 0.8;
-          ctx.strokeStyle = r.color;
-          ctx.lineWidth = Math.max(1.5, 4.2 * (1 - p));
-          ctx.beginPath();
-          ctx.arc(r.x, r.y, r.startR + (r.endR - r.startR) * ease, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // 10. Pooled spark motes
-        const activeSparks = sparksRef.current.some((s) => s.active);
-        if (activeSparks) {
-          hasFx = true;
-          const mask = th.id === 'disco' || th.id === 'bloom';
-          if (mask) {
-            ctx.save();
-            protectDigits(ctx, lay, lay.cells);
-          }
-          const moteKind =
-            th.id === 'disco' || th.id === 'bloom' || th.id === 'ember' || th.id === 'aurora'
-              ? th.id
-              : null;
-          for (const s of sparksRef.current) {
-            if (!s.active) continue;
-            if (!st.paused) {
-              s.age += dt;
-              s.x += s.vx * dt;
-              s.y += s.vy * dt;
-              const damp = Math.pow(0.92, dt * 60);
-              s.vx *= damp;
-              s.vy *= damp;
-              s.rot += s.vrot * dt;
-            }
-            const p = s.age / s.life;
-            if (p >= 1) {
-              s.active = false;
-              continue;
-            }
-            const alpha = Math.pow(1 - p, 1.3);
-            ctx.save();
-            ctx.translate(s.x, s.y);
-            ctx.globalAlpha = alpha;
-            if (moteKind) {
-              drawThemeMote(ctx, moteKind, s.size * (1 - p * 0.35), s.rot);
-            } else {
-              ctx.fillStyle = s.color;
-              ctx.beginPath();
-              ctx.arc(0, 0, s.size * (1 - p * 0.4), 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.restore();
-          }
-          if (mask) ctx.restore();
-        }
-
-        // 11. Popups (+points / HIVE COMPLETE!)
-        for (const pop of popupsRef.current) {
-          if (!pop.active) continue;
-          hasFx = true;
-          if (!st.paused) pop.age += dt;
-          const p = pop.age / pop.duration;
-          if (p >= 1) {
-            pop.active = false;
-            continue;
-          }
-          const enter = Math.min(1, p / 0.12);
-          const scale = reduced ? 1 : 0.82 + 0.24 * Math.sin((enter * Math.PI) / 2);
-          const alpha = p > 0.72 ? 1 - (p - 0.72) / 0.28 : 1;
-          const y = pop.y - (reduced ? 6 : Math.pow(p, 0.75) * pop.risePx);
-          ctx.save();
-          ctx.translate(pop.x, y);
+          ctx.translate(banner ? lay.centerX : cell.cx, y);
+          const scale = reduced ? 1 : 1 + .18 * Math.sin(Math.min(1, p * 3) * Math.PI);
           ctx.scale(scale, scale);
-          ctx.globalAlpha = Math.max(0, alpha);
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.lineJoin = 'round';
-          ctx.font = `900 ${pop.fontSize}px ${FONT_STACK}`;
-          ctx.lineWidth = pop.isBanner ? 7 : 5.5;
-          ctx.strokeStyle = ar.popupStroke;
-          ctx.strokeText(pop.primary, 0, 0);
-          ctx.fillStyle = pop.color;
-          ctx.fillText(pop.primary, 0, 0);
-          if (pop.secondary) {
-            const subSize = Math.round(pop.fontSize * 0.5);
-            ctx.font = `900 ${subSize}px ${FONT_STACK}`;
+          ctx.globalAlpha = Math.min(1, (1 - p) * 4);
+          ctx.font = `900 ${fontSize}px ${FONT_STACK}`;
+
+          if (banner) {
+            const w = ctx.measureText('HIVE COMPLETE!').width * .5 + 12;
+            ctx.fillStyle = '#081429ef';
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.roundRect(-w, -fontSize, w * 2, fontSize * 2, 14);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = accent;
+            ctx.fillText('HIVE COMPLETE!', 0, -fontSize * .25);
+            ctx.font = `900 ${fontSize * .52}px ${FONT_STACK}`;
+            ctx.fillStyle = '#fff';
+            ctx.fillText(latest.clearBonus ? `+${latest.clearBonus} CLEAR BONUS` : `+${latest.points}`, 0, fontSize * .55);
+          } else {
             ctx.lineWidth = 4;
-            ctx.strokeStyle = ar.popupSubStroke;
-            ctx.strokeText(pop.secondary, 0, pop.fontSize * 0.72);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillText(pop.secondary, 0, pop.fontSize * 0.72);
+            ctx.strokeStyle = '#071328';
+            ctx.strokeText(`+${latest.points}`, 0, 0);
+            ctx.fillStyle = accent;
+            ctx.fillText(`+${latest.points}`, 0, 0);
           }
           ctx.restore();
         }
